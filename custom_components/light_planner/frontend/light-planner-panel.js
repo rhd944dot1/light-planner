@@ -32,6 +32,8 @@ const I18N = {
     selected: "Time window: {who}",
     select_bar: "Select a row or a bar to edit it.",
     remove_bar: "Remove time window",
+    remove_bar_named: "Remove time window {time}",
+    bars_of_row: "Time windows of this row",
     starts: "Starts",
     ends: "Ends",
     time: "Time",
@@ -203,6 +205,8 @@ const I18N = {
     selected: "Zeitfenster: {who}",
     select_bar: "Wähle eine Zeile oder einen Balken zum Bearbeiten aus.",
     remove_bar: "Zeitfenster entfernen",
+    remove_bar_named: "Zeitfenster {time} entfernen",
+    bars_of_row: "Zeitfenster dieser Zeile",
     starts: "Start",
     ends: "Ende",
     time: "Uhrzeit",
@@ -474,6 +478,13 @@ details.legend summary { cursor: pointer; color: var(--secondary-text-color); fo
 .legend-grid h3 { grid-column: 1 / -1; font-size: 12px; font-weight: 500; color: var(--secondary-text-color); margin: 8px 0 0; }
 .legend-grid div { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .look { display: flex; flex-direction: column; gap: 10px; }
+.bar-list { display: flex; flex-direction: column; gap: 4px; }
+.bar-item { display: flex; align-items: center; gap: 4px; }
+.bar-item .pick { flex: 1; display: flex; align-items: center; gap: 8px; text-align: left; }
+.bar-item .pick[aria-pressed=true] { border-color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 12%, transparent); }
+.bar-item .swatch { width: 12px; height: 12px; border-radius: 50%; flex: none; border: 1px solid var(--divider-color); }
+.bar-item .del { border: 0; color: var(--secondary-text-color); padding: 0 8px; }
+.bar-item .del:hover { color: var(--error-color); }
 .modes { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .modes button { font-size: 12px; padding: 4px 10px; }
 .modes button[aria-pressed=true] { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
@@ -1924,6 +1935,56 @@ class LightPlannerPanel extends HTMLElement {
     wrap.replaceChildren(...grips());
   }
 
+  _barLabel(row, bar) {
+    if (this._onlyScenes(row)) return this._t("scene_bar");
+    return this._lookLabel(bar.look);
+  }
+
+  _removeBar(row, bar) {
+    const index = row.bars.indexOf(bar);
+    if (index < 0) return;
+    row.bars.splice(index, 1);
+    if (this._selectedBar === bar.id) this._selectedBar = null;
+    this._selectedRow = row.id;
+    this._renderDetail();
+    this._changed();
+  }
+
+  // Every time window of the row, in time order: pick one to edit it, or remove it.
+  _barList(row) {
+    if (!row.bars.length) return [];
+    const sorted = [...row.bars].sort((a, b) => this._span(a)[0] - this._span(b)[0]);
+    const items = sorted.map((bar) => {
+      const time = `${this._startText(bar.start)} – ${this._endText(bar.end)}`;
+      const [paint, style] = this._paint(row, bar);
+      return h(
+        "div",
+        { class: "bar-item" },
+        h(
+          "button",
+          {
+            class: "pick",
+            "aria-pressed": String(this._selectedBar === bar.id),
+            onclick: () => this._selectBar(bar.id),
+          },
+          h("span", { class: `swatch ${paint}`.trim(), style: style.replace(/color:[^;]*;/, "") }),
+          h("span", {}, `${time} · ${this._barLabel(row, bar)}`)
+        ),
+        h(
+          "button",
+          {
+            class: "del",
+            title: this._t("remove_bar_named", { time }),
+            "aria-label": this._t("remove_bar_named", { time }),
+            onclick: () => this._removeBar(row, bar),
+          },
+          icon("mdi:delete-outline")
+        )
+      );
+    });
+    return [h("div", { class: "sec" }, this._t("bars_of_row")), h("div", { class: "bar-list" }, items)];
+  }
+
   _addBar(event, row, track) {
     if (event.target.closest(".tbar, .handle")) return;
     if (this._selectedBar && isTouch()) {
@@ -2060,6 +2121,11 @@ class LightPlannerPanel extends HTMLElement {
   }
 
   _barKey(event, row, bar) {
+    if (event.key === "Delete" || event.key === "Backspace") {
+      event.preventDefault();
+      this._removeBar(row, bar);
+      return;
+    }
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       this._selectedBar = bar.id;
@@ -2089,7 +2155,7 @@ class LightPlannerPanel extends HTMLElement {
       return;
     }
     this._selectedRow = row.id;
-    const rowSection = this._rowSection(row);
+    const rowSection = [...this._rowSection(row), ...this._barList(row)];
     if (!found) {
       this._detailEl.replaceChildren(...rowSection, h("p", { class: "hint" }, this._t("select_bar")));
       return;
@@ -2120,11 +2186,7 @@ class LightPlannerPanel extends HTMLElement {
           "button",
           {
             class: "danger",
-            onclick: () => {
-              row.bars.splice(row.bars.indexOf(bar), 1);
-              this._selectedBar = null;
-              redraw();
-            },
+            onclick: () => this._removeBar(row, bar),
           },
           this._t("remove_bar")
         )
