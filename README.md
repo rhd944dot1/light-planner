@@ -22,7 +22,7 @@ Say your evening lights start at sunset, two more lamps join at 17:30, one goes 
 
 - **Named flows**: a light schedule such as "Evening light". Each row on the timeline is a target, each bar a time window for it. Lights can join and leave one after another.
 - **Drag to edit**: move a bar, drag its edges, click an empty spot to add a time window. On a phone, tap a bar first, then drag its arrows.
-- **Home Assistant's own target picker**: lights, devices, areas, floors, labels and scenes, several in one row. A newly labeled light joins on its own. From Home Assistant 2026.11 you can exclude things from a target, such as a device's status LED.
+- **Home Assistant's own target picker**: lights, switches, devices, areas, floors, labels and scenes, several in one row. A newly labeled light joins on its own. From Home Assistant 2026.11 you can exclude things from a target, such as a device's status LED.
 - **Start** at a time, at sunset or sunrise with an offset, or when the sun drops below an elevation, optionally "not before" a time.
 - **End** at a time or at sunset or sunrise with an offset, then turn off, restore the previous state, or do nothing.
 - **Looks per time window**: white, any color from a color wheel, keep color, off, or leave alone.
@@ -85,7 +85,8 @@ Home Assistant can't reliably tell a person from an automation or a wall switch,
 - *Apply now* applies what the flow schedules for this moment. If no time window is running, nothing happens.
 - Leaving home doesn't end a flow. Use a bar's end action or a *Nobody is home* flow.
 - Sun moments come from the home location set in Home Assistant. The timeline shows them for the day chosen in the simulation.
-- Light Planner schedules lights and scenes only. For locks, garage doors and heating, use automations or a general scheduler.
+- Switches and input booleans, such as a relay for garden lights, only turn on and off. They join a row when picked themselves or through their device, never through an area, floor or label, so a pump in the garden area isn't switched along with the lamps.
+- Light Planner schedules lights, switches and scenes only. For locks, garage doors and heating, use automations or a general scheduler.
 
 ## Development
 

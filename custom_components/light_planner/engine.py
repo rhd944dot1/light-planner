@@ -67,6 +67,10 @@ _BRIGHTNESS_TOLERANCE = 8
 _KELVIN_TOLERANCE = 150
 _RGB_TOLERANCE = 25
 _MANUAL_KEPT = timedelta(hours=24)
+# Plain on/off entities. They join only when picked themselves or through their device:
+# an area or label would otherwise pull in pumps and heaters along with the lamps.
+SWITCH_DOMAINS = ("switch", "input_boolean")
+_SWITCHABLE = tuple(f"{domain}." for domain in ("light", *SWITCH_DOMAINS))
 
 
 class HaSun:
@@ -122,7 +126,7 @@ def _is_person(event_data: Mapping[str, Any]) -> bool:
 
 @callback
 def _is_light(event_data: Mapping[str, Any]) -> bool:
-    return event_data["entity_id"].startswith("light.")
+    return event_data["entity_id"].startswith(_SWITCHABLE)
 
 
 def _differs(old: Any, new: Any, tolerance: int) -> bool:
@@ -253,14 +257,18 @@ class Engine:
     # Targets
 
     def lights_of(self, row: Row) -> list[str]:
-        """Resolved by Home Assistant, fresh every time: a newly labeled light joins by itself."""
+        """Resolved by Home Assistant, fresh every time: a newly labeled light joins by itself.
+
+        Switches count only when picked themselves or through a picked device.
+        """
         target = {key: value for key, value in row.target.items() if key != "exclude"}
+        picked = {key: value for key, value in target.items() if key in ("entity_id", "device_id")}
         excluded = self._resolve(row.target.get("exclude", {}))
-        return sorted(
-            entity
-            for entity in self._resolve(target) - excluded
-            if entity.startswith("light.")
-        )
+        lights = {e for e in self._resolve(target) if e.startswith("light.")}
+        switches = {
+            e for e in self._resolve(picked) if e.split(".")[0] in SWITCH_DOMAINS
+        }
+        return sorted((lights | switches) - excluded)
 
     def _resolve(self, target: Mapping[str, Any]) -> set[str]:
         selected = async_extract_referenced_entity_ids(self.hass, TargetSelection(target))
@@ -525,7 +533,8 @@ class Engine:
             return
         if only_if_on and not self.hass.states.is_state(entity_id, STATE_ON):
             return
-        await self._call(domain, "turn_on", {"entity_id": entity_id, **action.service_data()})
+        look = action.service_data() if domain == "light" else {}
+        await self._call(domain, "turn_on", {"entity_id": entity_id, **look})
 
     async def _activate_scene(self, row: Row) -> None:
         self._note_command(self._scene_entities(row))
