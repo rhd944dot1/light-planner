@@ -482,6 +482,59 @@ async def test_scene_activates_and_restore_brings_back_state(hass, client, freez
     assert calls(off) == {"light.b": {}}
 
 
+async def test_scene_end_leaves_other_domains_alone(hass, client, freezer, off) -> None:
+    """Ending a scene window turns its lights off and leaves covers and switches alone."""
+    scenes = async_mock_service(hass, "scene", "turn_on")
+    cover_off = async_mock_service(hass, "cover", "turn_off")
+    cover_on = async_mock_service(hass, "cover", "turn_on")
+    switch_off = async_mock_service(hass, "switch", "turn_off")
+    switch_on = async_mock_service(hass, "switch", "turn_on")
+    hass.states.async_set(
+        "scene.movie",
+        "scening",
+        {"entity_id": ["light.a", "cover.blinds", "switch.heater"]},
+    )
+    hass.states.async_set("cover.blinds", "open")
+    hass.states.async_set("switch.heater", "on")
+    await save(client, flow(targets=[{"type": "scene", "id": "scene.movie"}]))
+    await to(hass, freezer, local(18))
+    assert calls(scenes) == {"scene.movie": {}}
+    await to(hass, freezer, local(23))
+    assert calls(off) == {"light.a": {}}
+    assert not cover_off
+    assert not cover_on
+    assert not switch_off
+    assert not switch_on
+
+
+async def test_scene_restore_leaves_other_domains_alone(hass, client, freezer, on) -> None:
+    scenes = async_mock_service(hass, "scene", "turn_on")
+    cover_off = async_mock_service(hass, "cover", "turn_off")
+    cover_on = async_mock_service(hass, "cover", "turn_on")
+    switch_off = async_mock_service(hass, "switch", "turn_off")
+    switch_on = async_mock_service(hass, "switch", "turn_on")
+    hass.states.async_set(
+        "scene.movie",
+        "scening",
+        {"entity_id": ["light.a", "cover.blinds", "switch.heater"]},
+    )
+    hass.states.async_set("light.a", "on", {"brightness": 77, "color_mode": "brightness"})
+    hass.states.async_set("cover.blinds", "open")
+    hass.states.async_set("switch.heater", "on")
+    await save(
+        client,
+        flow(targets=[{"type": "scene", "id": "scene.movie"}], at_end="restore"),
+    )
+    await to(hass, freezer, local(18))
+    assert calls(scenes) == {"scene.movie": {}}
+    await to(hass, freezer, local(23))
+    assert calls(on) == {"light.a": {"brightness": 77}}
+    assert not cover_off
+    assert not cover_on
+    assert not switch_off
+    assert not switch_on
+
+
 async def test_restore_of_overlapping_flows_returns_the_original(
     hass, client, freezer, on
 ) -> None:
