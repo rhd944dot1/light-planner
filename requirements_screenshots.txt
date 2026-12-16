@@ -7,7 +7,7 @@ homeassistant==2026.12.2
 # The frontend component refuses to start without this package, and Home
 # Assistant then enters recovery mode. Recovery mode never exposes the
 # template lights, so the screenshot job waits until it times out.
-home-assistant-frontend==20261125.5
+home-assistant-frontend==20261125.6
 playwright==1.66.0
 pillow==13.0.0
 
