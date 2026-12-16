@@ -13,7 +13,7 @@ pillow==12.3.0
 
 # Home Assistant imports these while building the service list the frontend
 # waits on. They are not dependencies of the core package itself.
-hassil==3.12.1
+hassil==3.13.1
 gazetteer-matcher==1.1.0
 home-assistant-intents==2026.10.6
 PyTurboJPEG==1.8.3
