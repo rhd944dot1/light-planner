@@ -527,7 +527,7 @@ main { max-width: 1040px; margin: 0 auto; padding: 16px 16px 96px; display: flex
 .flow-name:hover { background: color-mix(in srgb, var(--primary-text-color) 6%, var(--ha-card-background, var(--card-background-color))); }
 .flow-name:focus-visible { outline-offset: -2px; }
 .flow-title { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-weight: 500; line-height: 1.3; }
-.flow-title > span:first-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.flow-title > span:first-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; -webkit-hyphens: auto; hyphens: auto; }
 .ov-row.off .flow-title > span:first-child { color: var(--secondary-text-color); }
 .flow-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; color: var(--secondary-text-color); --mdc-icon-size: 14px; }
 .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--warning-color, #ffa600); }
@@ -571,7 +571,7 @@ main { max-width: 1040px; margin: 0 auto; padding: 16px 16px 96px; display: flex
 .line-name.sel > ha-icon { color: var(--primary-color); }
 .line-name > span { flex: 1; min-width: 0; }
 .line-name small { display: block; margin-top: 1px; font-weight: 400; font-size: 12px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.line-name .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: break-word; hyphens: auto; }
+.line-name .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: break-word; -webkit-hyphens: auto; hyphens: auto; }
 .line-name ha-icon-button { --mdc-icon-button-size: 36px; --mdc-icon-size: 18px; color: var(--secondary-text-color); }
 @media (hover: hover) {
   .line-name ha-icon-button { opacity: 0; transition: opacity .15s; }
@@ -887,6 +887,8 @@ class LightPlannerPanel extends HTMLElement {
   set hass(hass) {
     const first = !this._hass;
     this._hass = hass;
+    // Names are in the user's language; browsers hyphenate them only when they know it.
+    this.lang = hass.language ?? "";
     this.style.colorScheme = hass.themes?.darkMode ? "dark" : "light";
     if (first) this._init();
     for (const element of this.shadowRoot.querySelectorAll("ha-form, ha-selector, ha-menu-button")) element.hass = hass;
