@@ -1,0 +1,28 @@
+name: Beta
+
+# An early warning: the tests against the newest Home Assistant, beta included.
+# Between betas that is simply the newest release. It runs weekly and by hand,
+# not on pull requests, so a beta that breaks something never blocks a merge.
+on:
+  schedule:
+    - cron: "0 5 * * 3"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: pip install --pre pytest-homeassistant
+      # The frontend the installed Home Assistant pins, as requirements_test.txt does for the release.
+      - run: |
+          frontend=$(python -c "import json, pathlib, homeassistant.components.frontend as f; print(json.loads((pathlib.Path(f.__file__).parent / 'manifest.json').read_text())['requirements'][0])")
+          pip install "$frontend"
+      - run: python -c "from homeassistant.const import __version__; print('Home Assistant', __version__)"
+      - run: python -m pytest tests
