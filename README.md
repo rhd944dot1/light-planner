@@ -89,6 +89,10 @@ Home Assistant can't reliably tell a person from an automation or a wall switch,
 - Leaving home doesn't end a flow. Use a bar's end action or a *Nobody is home* flow.
 - Sun moments come from the home location set in Home Assistant. The timeline shows them for the day chosen in the overview.
 - Switches and input booleans, such as a relay for garden lights, only turn on and off. They join a row when picked themselves or through their device, never through an area, floor or label, so a pump in the garden area isn't switched along with the lamps.
+
+  > [!WARNING]
+  > A switch you pick is turned on and off on schedule, no matter what it powers. Switching a pump or a heater can have other consequences than switching a lamp, so check what a switch runs before you pick it. If a switch only powers a light, the preferred way is to show it as a light in Home Assistant (the entity's settings, *Show as* → *Light*) and schedule it like any light.
+
 - Light Planner schedules lights, switches and scenes only. For locks, garage doors and heating, use automations or a general scheduler.
 
 ## Development
