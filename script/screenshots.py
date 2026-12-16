@@ -521,13 +521,15 @@ def shoot_simulation(page: Page, origin: str, path: Path, picture: dict) -> None
     frames = step_day(
         page,
         panel.locator(".knob"),
-        start=picture.get("from", 0.12),
-        end=picture.get("to", 0.78),
-        frames=8,
-        pause=500,
+        start=picture.get("from", 0.62),
+        end=picture.get("to", 0.97),
+        frames=picture.get("frames", 36),
+        pause=300,
         clip=clip,
     )
-    save_gif(frames, path, 180)
+    # Short steps read as the day going by; the first and last pictures stay a moment.
+    hold = picture.get("hold", 1200)
+    save_gif(frames, path, [hold, *[picture.get("duration", 160)] * (len(frames) - 2), hold])
     print(f"Wrote {path.name}", flush=True)
 
 
@@ -624,7 +626,7 @@ def clamp_px(value: float, limit: int) -> int:
     return min(limit, max(0, round(value)))
 
 
-def save_gif(frames: list[Image.Image], path: Path, duration: int) -> None:
+def save_gif(frames: list[Image.Image], path: Path, duration: int | list[int]) -> None:
     width = min(frame.width for frame in frames)
     height = min(frame.height for frame in frames)
     trimmed = [frame.crop((0, 0, width, height)) for frame in frames]
