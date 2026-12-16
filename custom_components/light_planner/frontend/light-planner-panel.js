@@ -679,7 +679,7 @@ main { max-width: 1040px; margin: 0 auto; padding: 16px 16px 96px; display: flex
   .track { height: 56px; }
 }
 @media (max-width: 600px) {
-  :host { --lp-name-col: 128px; --lp-list-col: 132px; }
+  :host { --lp-name-col: 144px; --lp-list-col: 132px; }
   main { padding: 8px 8px 96px; gap: 12px; }
   .lines { min-width: 640px; }
   .flow-name { padding-left: 12px; }
