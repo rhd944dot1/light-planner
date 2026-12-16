@@ -103,5 +103,7 @@ pictures:
     dx: 160
   simulation:
     file: simulation.gif
-    from: 0.12
-    to: 0.78
+    # The evening, when the lights change: 14:53 to 23:17, in 36 pictures.
+    from: 0.62
+    to: 0.97
+    frames: 36
