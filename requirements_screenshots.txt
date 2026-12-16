@@ -9,7 +9,7 @@ homeassistant==2026.10.4
 # and the same pin as requirements_test.txt.
 home-assistant-frontend==20260930.5
 playwright==1.66.0
-pillow==12.3.0
+pillow==13.0.0
 
 # Home Assistant imports these while building the service list the frontend
 # waits on. They are not dependencies of the core package itself.
