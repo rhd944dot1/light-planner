@@ -1,9 +1,20 @@
 name: Screenshots
 
+# Only when what the pictures show or how they're made changes; otherwise by hand.
 on:
   push:
     branches: [main]
+    paths:
+      - "custom_components/light_planner/frontend/**"
+      - "script/**"
+      - "requirements_screenshots.txt"
+      - ".github/workflows/screenshots.yml"
   pull_request:
+    paths:
+      - "custom_components/light_planner/frontend/**"
+      - "script/**"
+      - "requirements_screenshots.txt"
+      - ".github/workflows/screenshots.yml"
   workflow_dispatch:
 
 permissions:
