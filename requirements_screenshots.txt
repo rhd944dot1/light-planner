@@ -1,25 +1,29 @@
-# Home Assistant 2026.10.4 is what requirements_test.txt installs through
-# pytest-homeassistant-custom-component==0.13.375. Screenshots use that
-# release so the picture matches the version the tests run.
-homeassistant==2026.10.4
+# Only for script/screenshots.py, which renders the README pictures. Home
+# Assistant 2026.12.2 is the release the tests run (pytest-homeassistant in
+# requirements_test.txt), so the pictures show that version. Every other
+# pin below is what Home Assistant 2026.12.2 itself pins; Dependabot ignores
+# them, and they move only together with homeassistant here.
+homeassistant==2026.12.2
 # The frontend component refuses to start without this package, and Home
 # Assistant then enters recovery mode. Recovery mode never exposes the
 # template lights, so the screenshot job waits until it times out.
-# 20260930.5 is the frontend the 2026.10.4 component manifest requires,
-# and the same pin as requirements_test.txt.
-home-assistant-frontend==20260930.5
+home-assistant-frontend==20261125.5
 playwright==1.66.0
-pillow==12.3.0
+pillow==13.0.0
 
 # Home Assistant imports these while building the service list the frontend
 # waits on. They are not dependencies of the core package itself.
-hassil==3.12.1
+hassil==3.13.1
 gazetteer-matcher==1.1.0
-home-assistant-intents==2026.10.6
+home-assistant-intents==2026.12.1
 PyTurboJPEG==1.8.3
-av==19.0.0
+av==19.0.2
 numpy==2.3.2
 mutagen==1.48.1
 ha-ffmpeg==3.2.2
 pymicro-vad==1.0.1
 pyspeex-noise==1.0.2
+# New in 2026.12: the service list also loads hassio, infrared and rf.
+aiohasupervisor==0.11.0
+infrared-protocols==10.9.0
+rf-protocols==4.3.0

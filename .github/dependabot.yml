@@ -4,6 +4,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      actions:
+        patterns:
+          - "*"
   - package-ecosystem: pip
     directory: /
     schedule:
@@ -14,3 +18,22 @@ updates:
         patterns:
           - "pytest-homeassistant"
           - "home-assistant-frontend"
+    ignore:
+      # Only requirements_screenshots.txt uses these. They follow what the
+      # Home Assistant release there pins and are updated with it by hand.
+      - dependency-name: "homeassistant"
+      - dependency-name: "playwright"
+      - dependency-name: "pillow"
+      - dependency-name: "hassil"
+      - dependency-name: "gazetteer-matcher"
+      - dependency-name: "home-assistant-intents"
+      - dependency-name: "PyTurboJPEG"
+      - dependency-name: "av"
+      - dependency-name: "numpy"
+      - dependency-name: "mutagen"
+      - dependency-name: "ha-ffmpeg"
+      - dependency-name: "pymicro-vad"
+      - dependency-name: "pyspeex-noise"
+      - dependency-name: "aiohasupervisor"
+      - dependency-name: "infrared-protocols"
+      - dependency-name: "rf-protocols"
