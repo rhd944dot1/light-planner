@@ -15,7 +15,7 @@ pillow==12.3.0
 # waits on. They are not dependencies of the core package itself.
 hassil==3.12.1
 gazetteer-matcher==1.1.0
-home-assistant-intents==2026.10.6
+home-assistant-intents==2026.12.1
 PyTurboJPEG==1.8.3
 av==19.0.0
 numpy==2.3.2
