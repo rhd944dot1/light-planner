@@ -8,3 +8,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      # Home Assistant pins its frontend, so both move in one pull request.
+      home-assistant:
+        patterns:
+          - "pytest-homeassistant"
+          - "home-assistant-frontend"
