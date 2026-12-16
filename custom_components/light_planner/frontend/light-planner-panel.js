@@ -2262,12 +2262,14 @@ class LightPlannerPanel extends HTMLElement {
     return null;
   }
 
-  _select(rowId, barId) {
+  // Picked from the list or by keyboard, the settings come into view; tapped on the timeline, the page
+  // stays put, so a bar can be picked and then dragged by its arrows.
+  _select(rowId, barId, reveal = false) {
     this._selectedRow = rowId;
     this._selectedBar = barId;
     this._renderDetail();
     this._renderTimeline();
-    if (barId) this._revealDetail();
+    if (barId && reveal) this._revealDetail();
   }
 
   // A picked time window's settings come into view, unless they're on screen already. Measured once the
@@ -2557,10 +2559,7 @@ class LightPlannerPanel extends HTMLElement {
     this._selectedBar = drag.bar.id;
     this._renderDetail();
     if (drag.moved) this._changed();
-    else {
-      this._renderTimeline();
-      this._revealDetail();
-    }
+    else this._renderTimeline();
   }
 
   _barKey(event, row, bar) {
@@ -2571,7 +2570,7 @@ class LightPlannerPanel extends HTMLElement {
     }
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      this._select(row.id, bar.id);
+      this._select(row.id, bar.id, true);
       return;
     }
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -2616,7 +2615,7 @@ class LightPlannerPanel extends HTMLElement {
             class: "bar-pick",
             type: "button",
             "aria-pressed": String(this._selectedBar === bar.id),
-            onclick: () => this._select(row.id, bar.id),
+            onclick: () => this._select(row.id, bar.id, true),
           },
           h("span", { class: `swatch ${paint}`.trim(), style: style.replace(/color:[^;]*;/, "") }),
           h("span", {}, `${time} · ${this._barLabel(row, bar)}`),
