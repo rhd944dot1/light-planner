@@ -115,7 +115,7 @@ The README sections "How overlapping time windows work", "Manually changed light
 - A bar's end action runs only for lights nothing else still covers. A manually changed light still gets that end action.
 - Arrival applies what is scheduled at that moment, including a window set to only adjust lights that are on. Leaving home does not end a flow.
 - Restart catch-up runs missed starts and ends. A window that both started and ended while Home Assistant was down is skipped.
-- Only lights and scenes are scheduled.
+- Lights, switches, input booleans and scenes are scheduled. Switches join a row only when picked themselves or through their device.
 
 ## AI policy
 

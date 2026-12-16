@@ -9,7 +9,7 @@ const I18N = {
     unnamed: "Unnamed",
     empty_title: "Create your first flow",
     empty_body:
-      "A flow is a timeline for your lights. Each row is a target, like a light, device, area, label, or scene, and each bar is a time window for it.",
+      "A flow is a timeline for your lights. Each row is a target, like a light, switch, device, area, label, or scene, and each bar is a time window for it.",
     back: "Back",
     more: "More options",
     enabled: "Enabled",
@@ -29,7 +29,7 @@ const I18N = {
       "Tap an empty spot to add a time window. Tap a bar to select it, then drag the bar to move it or drag its arrows to change the time.",
     own_row_hint:
       "A row that names a light wins wherever it has a bar. Outside of that bar, the light follows the rows that reach it through a device, area, floor, or label.",
-    no_rows: "Add a light, device, area, label, or scene to get started.",
+    no_rows: "Add a light, switch, device, area, label, or scene to get started.",
     add_row: "Add row",
     row: "Row",
     left_out: "{count} left out",
@@ -158,6 +158,9 @@ const I18N = {
     "agenda.end_restore": "Ends and restores the previous state",
     "agenda.handover": "Ends, the next time window takes over",
     "type.light": "Light",
+    "type.switch": "Switch",
+    on: "On",
+    switch_hint: "Switches only turn on and off. They join when picked themselves or through their device, not through an area, floor, or label.",
     "type.device": "Device",
     "type.area": "Area",
     "type.floor": "Floor",
@@ -208,7 +211,7 @@ const I18N = {
     unnamed: "Ohne Namen",
     empty_title: "Erstelle deinen ersten Flow",
     empty_body:
-      "Ein Flow ist eine Zeitleiste für deine Lichter. Jede Zeile ist ein Ziel, etwa ein Licht, Gerät, Bereich, Label oder eine Szene, und jeder Balken ist ein Zeitfenster dafür.",
+      "Ein Flow ist eine Zeitleiste für deine Lichter. Jede Zeile ist ein Ziel, etwa ein Licht, Schalter, Gerät, Bereich, Label oder eine Szene, und jeder Balken ist ein Zeitfenster dafür.",
     back: "Zurück",
     more: "Weitere Optionen",
     enabled: "Aktiv",
@@ -229,7 +232,7 @@ const I18N = {
       "Tippe auf eine freie Stelle für ein neues Zeitfenster. Tippe auf einen Balken zum Auswählen, dann ziehe den Balken zum Verschieben oder seine Pfeile zum Ändern der Zeit.",
     own_row_hint:
       "Eine Zeile, die ein Licht direkt nennt, gewinnt überall dort, wo sie einen Balken hat. Außerhalb davon folgt das Licht den Zeilen, die es über ein Gerät, einen Bereich, eine Etage oder ein Label erreichen.",
-    no_rows: "Füge ein Licht, Gerät, einen Bereich, ein Label oder eine Szene hinzu.",
+    no_rows: "Füge ein Licht, einen Schalter, ein Gerät, einen Bereich, ein Label oder eine Szene hinzu.",
     add_row: "Zeile hinzufügen",
     row: "Zeile",
     left_out: "{count} ausgenommen",
@@ -359,6 +362,9 @@ const I18N = {
     "agenda.end_restore": "Endet und stellt den vorherigen Zustand her",
     "agenda.handover": "Endet, das nächste Zeitfenster übernimmt",
     "type.light": "Licht",
+    "type.switch": "Schalter",
+    on: "An",
+    switch_hint: "Schalter werden nur ein- und ausgeschaltet. Sie gehören dazu, wenn sie selbst oder über ihr Gerät gewählt sind, nicht über einen Bereich, eine Etage oder ein Label.",
     "type.device": "Gerät",
     "type.area": "Bereich",
     "type.floor": "Etage",
@@ -452,6 +458,7 @@ const ICONS = {
   respect_manual: "mdi:hand-back-right",
   type: {
     light: "mdi:lightbulb-outline",
+    switch: "mdi:toggle-switch-outline",
     device: "mdi:devices",
     area: "mdi:sofa-outline",
     floor: "mdi:floor-plan",
@@ -858,6 +865,16 @@ function lookColors(look) {
   return [`rgb(${rgb.join(",")})`, luminance > 0.55 ? "#1a1a1a" : "#ffffff"];
 }
 
+// Plain on/off entities: no color or brightness, and the engine takes them only when picked
+// themselves or through their device.
+function isSwitch(entityId) {
+  return entityId.startsWith("switch.") || entityId.startsWith("input_boolean.");
+}
+
+function isEntityType(type) {
+  return type === "light" || type === "switch" || type === "scene";
+}
+
 function newLook() {
   return { mode: "white", kelvin: 2700, rgb: [255, 255, 255], brightness: 80 };
 }
@@ -1016,7 +1033,7 @@ class LightPlannerPanel extends HTMLElement {
     const types = { device_id: "device", area_id: "area", floor_id: "floor", label_id: "label" };
     return TARGET_KEYS.flatMap((key) =>
       ensureList(target?.[key]).map((id) => ({
-        type: key === "entity_id" ? (id.startsWith("scene.") ? "scene" : "light") : types[key],
+        type: key === "entity_id" ? (id.startsWith("scene.") ? "scene" : isSwitch(id) ? "switch" : "light") : types[key],
         id,
       })),
     );
@@ -1027,13 +1044,31 @@ class LightPlannerPanel extends HTMLElement {
     return items.length > 0 && items.every((item) => item.type === "scene");
   }
 
+  // Every pick is a switch, or a device holding switches and no light: color makes no sense there.
+  _onlySwitches(row) {
+    const items = this._targetItems(row.target);
+    const entities = Object.values(this._hass?.entities ?? {});
+    const switchOnly = (item) => {
+      if (item.type === "switch") return true;
+      if (item.type !== "device") return false;
+      const own = entities.filter((entity) => entity.device_id === item.id).map((entity) => entity.entity_id);
+      return own.some(isSwitch) && !own.some((id) => id.startsWith("light."));
+    };
+    return items.length > 0 && items.every(switchOnly);
+  }
+
+  // A switch row's time window only turns things on, off, or leaves them alone.
+  _switchedOn(row, look) {
+    return this._onlySwitches(row) && look.mode !== "off" && look.mode !== "unchanged";
+  }
+
   _deviceArea(id) {
     const device = this._hass.devices?.[id];
     return (device?.area_id && this._hass.areas?.[device.area_id]?.name) || "";
   }
 
   _itemName({ type, id }) {
-    if (type === "light" || type === "scene") return this._entityParts(id).primary;
+    if (isEntityType(type)) return this._entityParts(id).primary;
     if (type === "device") {
       const device = this._hass.devices?.[id];
       return device?.name_by_user || device?.name || id;
@@ -1045,7 +1080,7 @@ class LightPlannerPanel extends HTMLElement {
 
   _itemText(item) {
     const name = this._itemName(item);
-    if (item.type === "light" || item.type === "scene") {
+    if (isEntityType(item.type)) {
       const { area, device } = this._entityParts(item.id);
       const where = area || (device !== name ? device : "");
       return where ? `${name} (${where})` : name;
@@ -1079,10 +1114,11 @@ class LightPlannerPanel extends HTMLElement {
       end: this._endText(bar.end),
       look: mode === "off" || mode === "unchanged" ? "" : this._lookPhrase(bar.look),
     };
+    if (this._switchedOn(row, bar.look)) vars.look = this._t("s.look_on");
     let key = "s.bar_on";
     if (this._onlyScenes(row)) key = "s.bar_scene";
     else if (mode === "off" || mode === "unchanged") key = `s.bar_${mode}`;
-    else if (bar.at_start === "adjust") key = mode === "keep" && bar.look.brightness === null ? "s.bar_keep" : "s.bar_adjust";
+    else if (bar.at_start === "adjust" && !this._onlySwitches(row)) key = mode === "keep" && bar.look.brightness === null ? "s.bar_keep" : "s.bar_adjust";
     let after = "";
     if (mode !== "unchanged") {
       if (bar.at_end === "restore") after = this._t("s.then_restore");
@@ -1503,7 +1539,7 @@ class LightPlannerPanel extends HTMLElement {
   }
 
   _paint(row, bar) {
-    if (this._onlyScenes(row)) return ["paint-scene", ""];
+    if (this._onlyScenes(row) || this._switchedOn(row, bar.look)) return ["paint-scene", ""];
     if (bar.look.mode === "off" || bar.look.mode === "unchanged") return [`paint-${bar.look.mode}`, ""];
     const [background, color] = lookColors(bar.look);
     return ["", `background:${background};color:${color};`];
@@ -1514,6 +1550,7 @@ class LightPlannerPanel extends HTMLElement {
     const { look } = bar;
     if (this._onlyScenes(row)) return this._t("agenda.scene");
     if (look.mode === "off" || look.mode === "unchanged") return this._t(`agenda.${look.mode}`);
+    if (this._onlySwitches(row)) return this._t("on");
     if (bar.at_start !== "adjust") return this._lookLabel(look);
     if (look.mode === "keep" && look.brightness === null) return this._t("agenda.keep");
     return this._t("agenda.adjust", { look: this._lookLabel(look) });
@@ -1750,19 +1787,21 @@ class LightPlannerPanel extends HTMLElement {
     const tiles = result.lights.map((light) => {
       const { action } = light;
       const off = action?.kind === "off";
+      const plain = isSwitch(light.id);
       let tint = "var(--secondary-text-color)";
-      if (action && !off) tint = action.mode === "keep" ? "var(--state-light-active-color, var(--primary-color))" : lookColors(action)[0];
+      if (action && !off) tint = plain || action.mode === "keep" ? "var(--state-light-active-color, var(--primary-color))" : lookColors(action)[0];
       const { primary, secondary } = this._entityParts(light.id);
-      const state = action
-        ? `${off ? this._t("off") : this._lookLabel(action)} · ${light.flow.trim() || this._t("unnamed")}`
-        : this._t("unchanged");
+      const shown = off ? this._t("off") : plain ? this._t("on") : action && this._lookLabel(action);
+      const state = action ? `${shown} · ${light.flow.trim() || this._t("unnamed")}` : this._t("unchanged");
+      let badge = off ? "mdi:lightbulb-off-outline" : action ? "mdi:lightbulb-on" : "mdi:lightbulb-outline";
+      if (plain) badge = off ? "mdi:toggle-switch-off-outline" : action ? "mdi:toggle-switch" : "mdi:toggle-switch-outline";
       return h(
         "div",
         { class: "tile" },
         h(
           "span",
           { class: "badge", style: `--tint:${tint}` },
-          icon(off ? "mdi:lightbulb-off-outline" : action ? "mdi:lightbulb-on" : "mdi:lightbulb-outline"),
+          icon(badge),
         ),
         h("span", { class: "two-line" }, h("span", {}, primary), secondary ? h("small", {}, secondary) : null, h("small", {}, state)),
       );
@@ -1808,6 +1847,7 @@ class LightPlannerPanel extends HTMLElement {
       const lit = !this._onlyScenes(row) && bar.look.mode !== "off" && bar.look.mode !== "unchanged";
       tint = lit ? (bar.look.mode === "keep" ? "var(--state-light-active-color, var(--primary-color))" : lookColors(bar.look)[0]) : tint;
       badge = this._onlyScenes(row) ? ICONS.type.scene : (ICONS.look[bar.look.mode] ?? "mdi:lightbulb-on");
+      if (this._switchedOn(row, bar.look)) [tint, badge] = ["var(--state-light-active-color, var(--primary-color))", "mdi:toggle-switch"];
     }
     const effect = start ? this._startEffect(row, bar) : this._endEffect(bar, item.handover);
     const when = anchor.type === "time" ? null : start ? this._startText(anchor) : this._sunText(anchor);
@@ -2220,7 +2260,7 @@ class LightPlannerPanel extends HTMLElement {
   _targetPicker(value, onchange) {
     const picker = document.createElement("ha-selector");
     picker.hass = this._hass;
-    picker.selector = { target: { entity: { domain: ["light", "scene"] } } };
+    picker.selector = { target: { entity: { domain: ["light", "switch", "input_boolean", "scene"] } } };
     picker.value = value;
     picker.addEventListener("value-changed", (event) => {
       event.stopPropagation();
@@ -2331,7 +2371,7 @@ class LightPlannerPanel extends HTMLElement {
       const single = items.length === 1 ? items[0] : null;
       const name = this._rowName(row);
       let where = this._plural("light", members.length);
-      if (single?.type === "light" || single?.type === "scene") where = this._entityParts(single.id).secondary;
+      if (isEntityType(single?.type)) where = this._entityParts(single.id).secondary;
       else if (single?.type === "device") where = [this._deviceArea(single.id), where].filter(Boolean).join(" · ");
       const excluded = this._targetItems(row.target.exclude).length;
       if (excluded) where = [where, this._t("left_out", { count: excluded })].filter(Boolean).join(" · ");
@@ -2434,11 +2474,12 @@ class LightPlannerPanel extends HTMLElement {
     const length = end - start;
     const scene = this._onlyScenes(row);
     const { mode } = bar.look;
+    const switchedOn = this._switchedOn(row, bar.look);
     const action = mode === "off" || mode === "unchanged" ? ICONS.look[mode] : ICONS.at_start[bar.at_start];
     const content = [
       length >= 40 && icon(ICONS.start[bar.start.type]),
-      length >= 90 && !scene && icon(action),
-      length >= 180 && h("span", { class: "txt" }, scene ? this._t("scene_bar") : this._lookLabel(bar.look)),
+      length >= 90 && !scene && !switchedOn && icon(action),
+      length >= 180 && h("span", { class: "txt" }, this._barLabel(row, bar)),
       h("span", { class: "spacer" }),
       length >= 150 && mode !== "unchanged" && ICONS.at_end[bar.at_end] && icon(ICONS.at_end[bar.at_end]),
       length >= 120 && bar.end.type !== "time" && icon(ICONS.start[bar.end.type]),
@@ -2469,7 +2510,7 @@ class LightPlannerPanel extends HTMLElement {
       end: { type: "time", time: toClock(limit), offset: 0 },
       at_start: "turn_on",
       at_end: "turn_off",
-      look: this._onlyScenes(row) ? { ...newLook(), mode: "keep", brightness: null } : newLook(),
+      look: this._onlyScenes(row) || this._onlySwitches(row) ? { ...newLook(), mode: "keep", brightness: null } : newLook(),
     };
     row.bars.push(bar);
     this._selectedRow = row.id;
@@ -2588,6 +2629,7 @@ class LightPlannerPanel extends HTMLElement {
 
   _barLabel(row, bar) {
     if (this._onlyScenes(row)) return this._t("scene_bar");
+    if (this._switchedOn(row, bar.look)) return this._t("on");
     return this._lookLabel(bar.look);
   }
 
@@ -2664,6 +2706,7 @@ class LightPlannerPanel extends HTMLElement {
     }
     const { bar } = found;
     const scene = this._onlyScenes(row);
+    const switches = this._onlySwitches(row);
     fill(
       ed.detail,
       target,
@@ -2675,8 +2718,10 @@ class LightPlannerPanel extends HTMLElement {
         h("h3", {}, `${this._t("window")}: ${this._startText(bar.start)} – ${this._endText(bar.end)}`),
         iconButton("mdi:delete-outline", this._t("remove_window"), () => this._removeBar(row, bar)),
       ),
-      this._triggerCards(bar, scene),
+      // Without a look to adjust (scenes, switches), a time window always turns on.
+      this._triggerCards(bar, scene || switches),
       scene ? null : h("div", {}, h("span", { class: "label" }, this._t("look")), this._lookEditor(row, bar)),
+      switches ? h("p", { class: "hint" }, this._t("switch_hint")) : null,
     );
   }
 
@@ -2808,6 +2853,8 @@ class LightPlannerPanel extends HTMLElement {
   // What the row's lights can do, from their states in Home Assistant: a control for what at least one of them supports.
   // Before the row's lights are known, every control is offered.
   _abilities(row) {
+    // Switches only turn on and off, like a light that only switches.
+    if (this._onlySwitches(row)) return { brightness: false, temperature: false, color: false };
     const members = this._preview?.flows?.[this._current?.id]?.rows?.[row.id] ?? [];
     const modes = new Set(members.flatMap((member) => this._hass.states[member.id]?.attributes?.supported_color_modes ?? []));
     if (!modes.size) return { brightness: true, temperature: true, color: true };
@@ -2863,12 +2910,13 @@ class LightPlannerPanel extends HTMLElement {
     const attributes = {
       friendly_name: this._rowName(row),
       supported_color_modes: modes.length ? modes : [brightness ? "brightness" : "onoff"],
-      light_planner: this._lookLabel(look),
+      light_planner: this._switchedOn(row, look) ? this._t("on") : this._lookLabel(look),
       min_color_temp_kelvin: min,
       max_color_temp_kelvin: max,
       supported_features: 0,
     };
     const on = look.mode !== "off" && look.mode !== "unchanged";
+    if (this._onlySwitches(row)) attributes.icon = on ? "mdi:toggle-switch" : "mdi:toggle-switch-off-outline";
     if (on) {
       // Lights that only switch show no brightness.
       attributes.brightness = look.brightness === null || !brightness ? null : Math.round((look.brightness / 100) * 255);
@@ -2898,7 +2946,8 @@ class LightPlannerPanel extends HTMLElement {
     const abilities = this._abilities(row);
     const draft = clone(bar.look);
     // Turned back on, the light comes back as it was set before.
-    const lit = { mode: "white", brightness: 80, ...this._lastLit.get(bar) };
+    const plainOn = this._onlySwitches(row) ? { mode: "keep", brightness: null } : { mode: "white", brightness: 80 };
+    const lit = { ...plainOn, ...this._lastLit.get(bar) };
     const remember = () => {
       if (LIT.includes(draft.mode)) lit.mode = draft.mode;
       if (draft.brightness !== null) lit.brightness = draft.brightness;

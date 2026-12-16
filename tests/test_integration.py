@@ -400,6 +400,88 @@ async def test_floor_target(hass, client, freezer, on) -> None:
     assert set(calls(on)) == {"light.x"}
 
 
+@pytest.fixture
+def switch_calls(hass):
+    return (
+        async_mock_service(hass, "switch", "turn_on"),
+        async_mock_service(hass, "switch", "turn_off"),
+    )
+
+
+async def test_switch_picked_itself_turns_on_and_off_without_a_look(
+    hass, client, freezer, switch_calls
+) -> None:
+    switch_on, switch_off = switch_calls
+    hass.states.async_set("switch.pool", "off")
+    await save(client, native_flow({"entity_id": ["switch.pool"]}))
+    await to(hass, freezer, local(18))
+    assert calls(switch_on) == {"switch.pool": {}}
+    await to(hass, freezer, local(23))
+    assert calls(switch_off) == {"switch.pool": {}}
+
+
+async def test_device_target_switches_its_switch(hass, client, freezer, switch_calls) -> None:
+    switch_on, _ = switch_calls
+    entry = MockConfigEntry(domain="test")
+    entry.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("test", "pool")}
+    )
+    er.async_get(hass).async_get_or_create(
+        "switch", "test", "pool", suggested_object_id="pool", device_id=device.id
+    )
+    await save(client, native_flow({"device_id": [device.id]}))
+    await to(hass, freezer, local(18))
+    assert calls(switch_on) == {"switch.pool": {}}
+
+
+async def test_area_and_label_leave_switches_alone(hass, client, freezer, on, switch_calls) -> None:
+    switch_on, _ = switch_calls
+    entities, labels, areas = er.async_get(hass), lr.async_get(hass), ar.async_get(hass)
+    label = labels.async_create("Evening")
+    area = areas.async_create("Garden")
+    for domain in ("light", "switch"):
+        entity = entities.async_get_or_create(domain, "test", "g", suggested_object_id="g")
+        entities.async_update_entity(entity.entity_id, area_id=area.id, labels={label.label_id})
+    await save(client, native_flow({"area_id": [area.id], "label_id": [label.label_id]}))
+    await to(hass, freezer, local(18))
+    assert set(calls(on)) == {"light.g"}
+    assert not switch_on
+
+
+async def test_input_boolean_and_excluded_switch(hass, client, freezer) -> None:
+    boolean_on = async_mock_service(hass, "input_boolean", "turn_on")
+    switch_on = async_mock_service(hass, "switch", "turn_on")
+    await save(
+        client,
+        native_flow(
+            {
+                "entity_id": ["input_boolean.party", "switch.pump"],
+                "exclude": {"entity_id": ["switch.pump"]},
+            }
+        ),
+    )
+    await to(hass, freezer, local(18))
+    assert calls(boolean_on) == {"input_boolean.party": {}}
+    assert not switch_on
+
+
+async def test_switch_restores_and_counts_manual_changes(hass, client, freezer, switch_calls) -> None:
+    switch_on, switch_off = switch_calls
+    store = hass.data[DOMAIN].store
+    hass.states.async_set("switch.pool", "off")
+    item = native_flow({"entity_id": ["switch.pool"]})
+    item["respect_manual"] = True
+    item["rows"][0]["bars"][0]["at_end"] = "restore"
+    await save(client, item)
+    await to(hass, freezer, local(18))
+    assert calls(switch_on) == {"switch.pool": {}}
+    hass.states.async_set("switch.pool", "on", context=Context(user_id="someone"))
+    assert set(store.manual) == {"switch.pool"}
+    await to(hass, freezer, local(23))
+    assert calls(switch_off) == {"switch.pool": {}}
+
+
 async def test_one_row_with_several_targets_and_a_scene(hass, client, freezer, on) -> None:
     scenes = async_mock_service(hass, "scene", "turn_on")
     hass.states.async_set("scene.movie", "scening")

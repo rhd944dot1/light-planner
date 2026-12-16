@@ -68,6 +68,10 @@ _BRIGHTNESS_TOLERANCE = 8
 _KELVIN_TOLERANCE = 150
 _RGB_TOLERANCE = 25
 _MANUAL_KEPT = timedelta(hours=24)
+# Plain on/off entities. They join only when picked themselves or through their device:
+# an area or label would otherwise pull in pumps and heaters along with the lamps.
+SWITCH_DOMAINS = ("switch", "input_boolean")
+_SWITCHABLE = tuple(f"{domain}." for domain in ("light", *SWITCH_DOMAINS))
 
 
 class HaSun:
@@ -116,8 +120,8 @@ def _snapshot(hass: HomeAssistant, entity_id: str) -> dict[str, Any] | None:
     return {"state": state.state, "data": data, "at": dt_util.utcnow().isoformat()}
 
 
-def _of_domain(domain: str) -> Callable[[Mapping[str, Any]], bool]:
-    prefix = f"{domain}."
+def _of_domain(*domains: str) -> Callable[[Mapping[str, Any]], bool]:
+    prefix = tuple(f"{domain}." for domain in domains)
 
     @callback
     def matches(event_data: Mapping[str, Any]) -> bool:
@@ -194,10 +198,13 @@ class Engine:
     def _arm(self, _hass: HomeAssistant) -> None:
         self._running = True
         self._home = self._current_home()
-        for domain, handler in (("person", self._person_changed), ("light", self._light_changed)):
+        for domains, handler in (
+            (("person",), self._person_changed),
+            (("light", *SWITCH_DOMAINS), self._light_changed),
+        ):
             self._cancel.append(
                 self.hass.bus.async_listen(
-                    EVENT_STATE_CHANGED, handler, event_filter=_of_domain(domain)
+                    EVENT_STATE_CHANGED, handler, event_filter=_of_domain(*domains)
                 )
             )
         since = dt_util.parse_datetime(self.store.handled) if self.store.handled else None
@@ -254,14 +261,18 @@ class Engine:
     # Targets
 
     def lights_of(self, row: Row) -> list[str]:
-        """Resolved by Home Assistant, fresh every time: a newly labeled light joins by itself."""
+        """Resolved by Home Assistant, fresh every time: a newly labeled light joins by itself.
+
+        Switches count only when picked themselves or through a picked device.
+        """
         target = {key: value for key, value in row.target.items() if key != "exclude"}
+        picked = {key: value for key, value in target.items() if key in ("entity_id", "device_id")}
         excluded = self._resolve(row.target.get("exclude", {}))
-        return sorted(
-            entity
-            for entity in self._resolve(target) - excluded
-            if entity.startswith("light.")
-        )
+        lights = {e for e in self._resolve(target) if e.startswith("light.")}
+        switches = {
+            e for e in self._resolve(picked) if e.split(".")[0] in SWITCH_DOMAINS
+        }
+        return sorted((lights | switches) - excluded)
 
     def _resolve(self, target: Mapping[str, Any]) -> set[str]:
         selected = async_extract_referenced_entity_ids(self.hass, TargetSelection(target))
@@ -469,7 +480,7 @@ class Engine:
                 continue
             elif bar.at_end == "turn_off":
                 await self._set(light, OFF)
-            elif bar.at_end == "restore" and light in snapshots and light.startswith("light."):
+            elif bar.at_end == "restore" and light in snapshots and light.startswith(_SWITCHABLE):
                 snapshot = snapshots[light]
                 on = snapshot["state"] == STATE_ON
                 await self._switch(light, "turn_on" if on else "turn_off", snapshot["data"] if on else {})
@@ -501,12 +512,13 @@ class Engine:
     # Switching
 
     async def _set(self, entity_id: str, action: Action, only_if_on: bool = False) -> None:
-        if not entity_id.startswith("light."):
+        if not entity_id.startswith(_SWITCHABLE):
             return
         if action == OFF:
             await self._switch(entity_id, "turn_off")
         elif not only_if_on or self.hass.states.is_state(entity_id, STATE_ON):
-            await self._switch(entity_id, "turn_on", action.service_data())
+            look = action.service_data() if entity_id.startswith("light.") else {}
+            await self._switch(entity_id, "turn_on", look)
 
     async def _activate_scene(self, row: Row) -> None:
         self._note_command(self._scene_entities(row))
