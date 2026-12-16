@@ -138,6 +138,8 @@ const I18N = {
     deleted: "Deleted {name}",
     day: "Day",
     now: "Now",
+    play: "Play the day",
+    pause: "Pause",
     time_cursor: "Simulated time",
     lights_at: "Lights at {time}",
     sim_note: "What you'd see if you came home at this time.",
@@ -342,6 +344,8 @@ const I18N = {
     deleted: "{name} gelöscht",
     day: "Tag",
     now: "Jetzt",
+    play: "Tag abspielen",
+    pause: "Anhalten",
     time_cursor: "Simulierte Uhrzeit",
     lights_at: "Lichter um {time}",
     sim_note: "Was du siehst, wenn du um diese Zeit heimkommst.",
@@ -422,6 +426,8 @@ const I18N = {
 };
 
 // Minutes of a day, the grid bars snap to, the shortest bar, and the width of a drag handle.
+// Playing the day: an hour of it every second, so a whole day takes 24 seconds.
+const PLAY_MINUTES_PER_SECOND = 60;
 const DAY = 1440;
 const SNAP = 5;
 const SHORTEST = 15;
@@ -1584,9 +1590,13 @@ class LightPlannerPanel extends HTMLElement {
     const days = segmented(
       this._dayNames.map((label, index) => ({ value: String(index), label })),
       String(this._day),
-      (value) => this._simulate(Number(value), this._minute),
+      (value) => {
+        this._stopPlaying();
+        this._simulate(Number(value), this._minute);
+      },
       { label: this._t("day"), className: "day-select" },
     );
+    const play = haButton(this._t("play"), { icon: "mdi:play", appearance: "plain", onclick: () => this._togglePlaying() });
     const scroller = h("div", {
       class: "tl-scroll",
       onscroll: () => this._scrolled(),
@@ -1597,7 +1607,14 @@ class LightPlannerPanel extends HTMLElement {
       onpointercancel: () => this._panEnd(),
     });
     // Someone scrolling the day themselves takes over from a scroll set here.
-    scroller.addEventListener("wheel", () => this._scrollEnded(), { passive: true });
+    scroller.addEventListener(
+      "wheel",
+      () => {
+        this._stopPlaying();
+        this._scrollEnded();
+      },
+      { passive: true },
+    );
     const knob = h("div", {
       class: "knob",
       tabindex: 0,
@@ -1609,6 +1626,7 @@ class LightPlannerPanel extends HTMLElement {
     });
     this._ov = {
       days,
+      play,
       scroller,
       knob,
       content: h("div", { class: "tl-content" }),
@@ -1634,8 +1652,12 @@ class LightPlannerPanel extends HTMLElement {
         haButton(this._t("now"), {
           icon: "mdi:clock-outline",
           appearance: "plain",
-          onclick: () => this._simulate(weekdayOf(new Date()), minuteOf(new Date())),
+          onclick: () => {
+            this._stopPlaying();
+            this._simulate(weekdayOf(new Date()), minuteOf(new Date()));
+          },
         }),
+        play,
       ),
       this._ov.timeline,
       h(
@@ -1690,6 +1712,7 @@ class LightPlannerPanel extends HTMLElement {
 
   // A mouse drags the day the way a finger does.
   _panStart(event) {
+    this._stopPlaying();
     this._scrollEnded();
     if (event.pointerType !== "mouse" || event.button !== 0 || event.target.closest(".flow-name")) return;
     this._pan = { x: event.clientX, left: this._ov.scroller.scrollLeft };
@@ -1898,7 +1921,52 @@ class LightPlannerPanel extends HTMLElement {
     this._ed?.simLine.style.setProperty("--at", this._relative(minute, this._axis ?? 0) / DAY);
   }
 
+  // The red line runs through the day, from where it stands, or from midnight once it reached the end. Scrolling,
+  // dragging, picking a day or Now stops it, as does leaving the overview.
+  _togglePlaying() {
+    if (this._playing) {
+      this._stopPlaying();
+      return;
+    }
+    if (this._minute >= DAY - 1) this._simulate(this._day, 0);
+    this._playing = { at: this._minute, last: performance.now() };
+    this._showPlaying();
+    const step = (time) => {
+      const playing = this._playing;
+      if (!playing) return;
+      if (!this._ov?.scroller.isConnected || document.hidden) {
+        this._stopPlaying();
+        return;
+      }
+      playing.at = Math.min(DAY - 1, playing.at + ((time - playing.last) / 1000) * PLAY_MINUTES_PER_SECOND);
+      playing.last = time;
+      const minute = Math.floor(playing.at);
+      if (minute !== this._minute) {
+        this._simulate(this._day, minute, true);
+        this._scrollTo(minute);
+      }
+      if (minute >= DAY - 1) this._stopPlaying();
+      else playing.frame = requestAnimationFrame(step);
+    };
+    this._playing.frame = requestAnimationFrame(step);
+  }
+
+  _stopPlaying() {
+    if (!this._playing) return;
+    cancelAnimationFrame(this._playing.frame);
+    this._playing = null;
+    this._showPlaying();
+  }
+
+  _showPlaying() {
+    const button = this._ov?.play;
+    if (!button) return;
+    button.querySelector("ha-icon").icon = this._playing ? "mdi:pause" : "mdi:play";
+    button.querySelector("span").textContent = this._t(this._playing ? "pause" : "play");
+  }
+
   _knobKey(event) {
+    this._stopPlaying();
     const step = event.shiftKey ? 60 : SNAP;
     const moves = { ArrowLeft: -step, ArrowDown: -step, ArrowRight: step, ArrowUp: step };
     if (event.key in moves) this._simulate(this._day, this._minute + moves[event.key]);

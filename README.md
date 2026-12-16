@@ -31,7 +31,7 @@ Say your evening lights start at sunset, two more lamps join at 17:30, one goes 
 - **Weekdays** and **conditions**, shown like the conditions of an automation: anyone, everyone, or nobody home, or a specific person.
 - **Arriving home** applies whatever is scheduled at that moment, even if you missed the start.
 - **Manual changes**: an optional condition per flow leaves lights alone that someone or something else changed.
-- **One overview for the day**: every flow on a shared timeline, a schedule listing what happens at what time, and the state of every light at the moment under the red line. Scroll the day to move through it.
+- **One overview for the day**: every flow on a shared timeline, a schedule listing what happens at what time, and the state of every light at the moment under the red line. Scroll the day to move through it, or play it to watch the whole day go by.
 - **Plain-language summary** of what each flow does.
 - **English and German**, following your Home Assistant language.
 
