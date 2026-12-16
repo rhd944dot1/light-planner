@@ -34,3 +34,6 @@ updates:
       - dependency-name: "ha-ffmpeg"
       - dependency-name: "pymicro-vad"
       - dependency-name: "pyspeex-noise"
+      - dependency-name: "aiohasupervisor"
+      - dependency-name: "infrared-protocols"
+      - dependency-name: "rf-protocols"

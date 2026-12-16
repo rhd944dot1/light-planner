@@ -23,3 +23,7 @@ mutagen==1.48.1
 ha-ffmpeg==3.2.2
 pymicro-vad==1.0.1
 pyspeex-noise==1.0.2
+# New in 2026.12: the service list also loads hassio, infrared and rf.
+aiohasupervisor==0.11.0
+infrared-protocols==10.9.0
+rf-protocols==4.3.0
