@@ -15,7 +15,7 @@ There is no quality scale, no `strings.json`, no entity platform, and no separat
 - This repository has no pull request template. Say what changed, why, and how it was tested.
 - A dependency bump (GitHub Actions or `requirements_test.txt`) contains only the changes that bump requires. Other work goes in its own pull request. Dependabot opens those bumps; leave its description as it is.
 - Call out a change to stored flow documents, the storage key, or behavior the README already promises (overlap, arrival, manual changes, restart catch-up).
-- Bump `version` in `manifest.json` only in a release commit, or when the user asks for a release. The panel URL is cached with `?v=` set from that version.
+- Do not bump `version` in `manifest.json` by hand. The Release workflow (`.github/workflows/release.yml`, run by hand with a version) sets it in a commit that only the release tag points to, so `main` keeps the last version set before. The panel URL is cached with `?v=` set from that version and a hash of the panel code.
 
 ## Development Commands
 
