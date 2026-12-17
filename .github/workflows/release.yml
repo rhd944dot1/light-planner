@@ -66,10 +66,10 @@ jobs:
         run: |
           if [[ "$VERSION" == *b* ]]; then
             # A beta lists what changed since the previous version, beta or not.
-            gh release create "v$VERSION" --title "$VERSION" --generate-notes --prerelease
+            gh release create "v$VERSION" --title "v$VERSION" --generate-notes --prerelease
           else
             # A stable release lists everything since the previous stable one.
             previous=$(git tag --list 'v*' --sort=-v:refname | grep -v b | grep -vx "v$VERSION" | head -1)
-            gh release create "v$VERSION" --title "$VERSION" --generate-notes --latest \
+            gh release create "v$VERSION" --title "v$VERSION" --generate-notes --latest \
               ${previous:+--notes-start-tag "$previous"}
           fi
