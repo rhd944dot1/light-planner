@@ -1,0 +1,75 @@
+name: Release
+
+# One click releases a version: Actions → Release → Run workflow, e.g. 0.9.0 or 0.9.0b0.
+# The version is set in manifest.json in a commit that only the tag points to,
+# so main needs no pull request for it. A version with b is a pre-release,
+# which HACS offers only with "Show beta versions" turned on.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, e.g. 0.9.0 or 0.9.0b0"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check the version
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(b[0-9]+)?$ ]]; then
+            echo "::error::$VERSION is not like 0.9.0 or 0.9.0b0"; exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "::error::v$VERSION exists already"; exit 1
+          fi
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: pip install -r requirements_test.txt
+      - run: python -m pytest tests
+      - run: node --check custom_components/light_planner/frontend/light-planner-panel.js
+
+      - name: Tag the version
+        run: |
+          python - <<'PY'
+          import json, os, pathlib, re
+          path = pathlib.Path("custom_components/light_planner/manifest.json")
+          text, count = re.subn(r'"version": "[^"]*"', f'"version": "{os.environ["VERSION"]}"', path.read_text())
+          assert count == 1 and json.loads(text)["version"] == os.environ["VERSION"]
+          path.write_text(text)
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Release $VERSION" --allow-empty
+          git tag "v$VERSION"
+          git push origin "v$VERSION"
+
+      - name: Publish the release
+        run: |
+          if [[ "$VERSION" == *b* ]]; then
+            # A beta lists what changed since the previous version, beta or not.
+            gh release create "v$VERSION" --title "$VERSION" --generate-notes --prerelease
+          else
+            # A stable release lists everything since the previous stable one.
+            previous=$(git tag --list 'v*' --sort=-v:refname | grep -v b | grep -vx "v$VERSION" | head -1)
+            gh release create "v$VERSION" --title "$VERSION" --generate-notes --latest \
+              ${previous:+--notes-start-tag "$previous"}
+          fi

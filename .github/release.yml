@@ -1,0 +1,23 @@
+# How the Release workflow groups the generated notes. Pull requests labelled
+# ci or dependencies change nothing for users and are left out.
+changelog:
+  exclude:
+    labels:
+      - ci
+      - dependencies
+  categories:
+    - title: ✨ Features
+      labels:
+        - feature
+    - title: 🚀 Enhancements
+      labels:
+        - enhancement
+    - title: 🐛 Bug fixes
+      labels:
+        - fix
+    - title: 📝 Documentation
+      labels:
+        - documentation
+    - title: 🔧 Other changes
+      labels:
+        - "*"
