@@ -8,19 +8,15 @@ changelog:
   categories:
     - title: ✨ Features
       labels:
-        - Feature
         - feature
     - title: 🚀 Enhancements
       labels:
         - enhancement
     - title: 🐛 Bug fixes
       labels:
-        - bug fix
         - fix
-        - bug
     - title: 📝 Documentation
       labels:
-        - docs
         - documentation
     - title: 🔧 Other changes
       labels:
