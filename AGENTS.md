@@ -41,6 +41,7 @@ CI on Python 3.14 installs `requirements_test.txt` and runs those same pytest an
 | --- | --- |
 | `schedule.py` | Flow logic and `FLOW_SCHEMA`. No Home Assistant imports. |
 | `engine.py` | Timers, presence, targets, and light and scene calls. |
+| `logbook.py` | Describes the `light_planner_applied` event, so the logbook names Light Planner as the cause of what it switches. |
 | `store.py` | `Store` at `light_planner.flows`, version 1. |
 | `websocket_api.py` | Admin WebSocket commands the panel calls. |
 | `config_flow.py` | Empty form. One config entry. No options flow. |
