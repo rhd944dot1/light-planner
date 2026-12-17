@@ -3,8 +3,9 @@
 from datetime import datetime
 from typing import Any
 
-from custom_components.light_planner.const import DOMAIN, PANEL_PATH
+from custom_components.light_planner.const import DOMAIN, EVENT_APPLIED, PANEL_PATH
 from custom_components.light_planner.engine import HaSun
+from custom_components.light_planner.logbook import describe
 from homeassistant.components import frontend
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
@@ -21,6 +22,7 @@ from homeassistant.util import dt as dt_util
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
+    async_capture_events,
     async_fire_time_changed,
     async_mock_service,
 )
@@ -1319,3 +1321,86 @@ async def test_ticks_go_on_after_a_catch_up(hass, client, freezer, on, off) -> N
     await restart(hass, freezer, local(18, 30))
     await to(hass, freezer, local(23))
     assert "light.a" in calls(off)
+
+
+# Logbook
+
+
+@pytest.fixture
+def applied(hass):
+    return async_capture_events(hass, EVENT_APPLIED)
+
+
+def told(events) -> list[tuple[str, str, str | None, bool]]:
+    return [(e.data["flow"], e.data["reason"], e.data["after"], e.data["late"]) for e in events]
+
+
+async def test_one_logbook_cause_per_decision_shared_by_its_commands(
+    hass, client, freezer, on, off, applied
+) -> None:
+    both = flow()
+    both["rows"][0]["target"] = {"entity_id": ["light.a", "light.b"]}
+    await save(client, both)
+    await to(hass, freezer, local(18))
+    assert set(calls(on)) == {"light.a", "light.b"}
+    assert told(applied) == [("s", "start", None, False)]
+    assert {call.context.id for call in on} == {applied[0].context.id}
+    applied.clear()
+    await to(hass, freezer, local(23))
+    assert told(applied) == [("s", "end", None, False)]
+    assert {call.context.id for call in off} == {applied[0].context.id}
+
+
+async def test_no_logbook_cause_when_nothing_is_switched(
+    hass, client, freezer, on, off, applied
+) -> None:
+    hass.states.async_set("light.a", "off")
+    await save(client, flow(at_start="adjust", at_end="nothing"))
+    await to(hass, freezer, local(18))
+    await to(hass, freezer, local(23))
+    assert not on and not off
+    assert not applied
+
+
+async def test_no_logbook_cause_for_a_light_changed_by_hand(
+    hass, client, freezer, on, applied
+) -> None:
+    await save(client, flow(**MANUAL))
+    await to(hass, freezer, local(17))
+    hass.states.async_set("light.a", "off")
+    await to(hass, freezer, local(18))
+    assert not on
+    assert not applied
+
+
+async def test_logbook_names_the_flow_taking_over(hass, client, freezer, on, applied) -> None:
+    await save(client, flow("long", at="17:00", end="23:30"), flow("short", at="20:00", end="21:00"))
+    await to(hass, freezer, local(20))
+    applied.clear()
+    await to(hass, freezer, local(21))
+    assert told(applied) == [("long", "end", "short", False)]
+    assert on[-1].context.id == applied[0].context.id
+
+
+async def test_logbook_tells_a_caught_up_start(hass, client, freezer, on, applied) -> None:
+    await save(client, flow())
+    await restart(hass, freezer, local(18, 30))
+    assert told(applied) == [("s", "start", None, True)]
+
+
+async def test_shared_context_is_no_manual_change(hass, client, freezer, on) -> None:
+    targets = [{"type": "light", "id": "light.a"}, {"type": "light", "id": "light.b"}]
+    await save(client, flow(targets=targets, **MANUAL))
+    await to(hass, freezer, local(18))
+    for call in on:
+        light_on(hass, call.data["entity_id"], context=Context(parent_id=call.context.id))
+    assert not hass.data[DOMAIN].store.manual
+
+
+def test_logbook_text() -> None:
+    end = {"flow": "Abend", "reason": "end", "late": False, "after": None}
+    assert describe(end, "de") == "Abend endet"
+    assert describe(end, "en-GB") == "Abend ended"
+    assert describe(end, "fr") == "Abend ended"
+    handover = {**end, "flow": "Lang", "after": "Kurz", "late": True}
+    assert describe(handover, "de") == "Kurz endet, Lang übernimmt (nach Neustart nachgeholt)"

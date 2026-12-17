@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 import logging
 from typing import Any
@@ -35,6 +35,7 @@ from homeassistant.helpers.sun import get_astral_event_date, get_astral_observer
 from homeassistant.helpers.target import TargetSelection, async_extract_referenced_entity_ids
 from homeassistant.util import dt as dt_util
 
+from .const import EVENT_APPLIED
 from .schedule import (
     OFF,
     UNCHANGED,
@@ -72,6 +73,18 @@ _MANUAL_KEPT = timedelta(hours=24)
 # an area or label would otherwise pull in pumps and heaters along with the lamps.
 SWITCH_DOMAINS = ("switch", "input_boolean")
 _SWITCHABLE = tuple(f"{domain}." for domain in ("light", *SWITCH_DOMAINS))
+
+
+@dataclass(eq=False)
+class Why:
+    """One decision of a flow. Its commands share one context, so the logbook shows
+    their state changes as caused by Light Planner, like an automation's."""
+
+    flow: Flow
+    reason: str  # start, end, arrival or apply
+    late: bool = False  # caught up after Home Assistant wasn't running
+    after: Flow | None = None  # the flow whose end handed the light over
+    context: Context | None = None
 
 
 class HaSun:
@@ -224,7 +237,7 @@ class Engine:
             if not self._running:
                 return
             now = dt_util.utcnow()
-            await self._handle(missed_events(self.flows, since, now, self.env), now)
+            await self._handle(missed_events(self.flows, since, now, self.env), now, late=True)
 
     def _rebuild(self) -> None:
         self.flows = [Flow.from_dict(raw) for raw in self.store.flows]
@@ -396,16 +409,23 @@ class Engine:
                 self.lights_of,
                 lambda flow: flow.reacts_to_presence and self._condition_met(flow),
             )
+            arrivals: dict[str, Why] = {}
             for light, decision in decisions.items():
-                if decision.flow.id in triggered and not self._is_manual(decision.flow, light, now):
-                    self._remember(decision.flow, decision.bar, [light])
-                    await self._set(light, decision.action)
+                if decision.flow.id not in triggered:
+                    continue
+                if self._is_manual(decision.flow, light, now):
+                    continue
+                why = arrivals.setdefault(decision.flow.id, Why(decision.flow, "arrival"))
+                self._remember(decision.flow, decision.bar, [light])
+                await self._set(light, decision.action, why=why)
             for flow in self.flows:
                 if flow.id in triggered and flow.enabled:
-                    await self._start_scenes(flow, now)
+                    await self._start_scenes(flow, now, arrivals.get(flow.id, Why(flow, "arrival")))
             self.store.save()
 
-    async def _start_scenes(self, flow: Flow, now: datetime, respect_manual: bool = True) -> None:
+    async def _start_scenes(
+        self, flow: Flow, now: datetime, why: Why, respect_manual: bool = True
+    ) -> None:
         for row in flow.rows:
             if not row.scenes:
                 continue
@@ -414,7 +434,7 @@ class Engine:
             if respect_manual and self._scene_is_manual(flow, row, now):
                 continue
             self._remember(flow, running[0], self._scene_entities(row))
-            await self._activate_scene(row)
+            await self._activate_scene(row, why)
 
     # Timer
 
@@ -434,19 +454,22 @@ class Engine:
             self._handled_until(now)
             self._plan()
 
-    async def _handle(self, events: list[PlanEvent], now: datetime) -> None:
+    async def _handle(self, events: list[PlanEvent], now: datetime, late: bool = False) -> None:
         for event in events:
             if event.kind == "start":
-                await self._on_start(event.flow, event.row, event.bar, now)
+                await self._on_start(event.flow, event.row, event.bar, now, late)
             else:
-                await self._on_end(event, now)
+                await self._on_end(event, now, late)
 
-    async def _on_start(self, flow: Flow, row: Row, bar: Bar, now: datetime) -> None:
+    async def _on_start(
+        self, flow: Flow, row: Row, bar: Bar, now: datetime, late: bool = False
+    ) -> None:
         if not self._condition_met(flow):
             return
+        why = Why(flow, "start", late)
         if row.scenes and not self._scene_is_manual(flow, row, now):
             self._remember(flow, bar, self._scene_entities(row))
-            await self._activate_scene(row)
+            await self._activate_scene(row, why)
         decisions = decide(self.flows, now, self.env, self.lights_of, self._condition_met)
         lights = [
             light
@@ -458,10 +481,12 @@ class Engine:
         self._remember(flow, bar, lights)
         for light in lights:
             action = decisions[light].action
-            await self._set(light, action, only_if_on=bar.at_start == "adjust")
+            await self._set(light, action, only_if_on=bar.at_start == "adjust", why=why)
 
-    async def _on_end(self, event: PlanEvent, now: datetime) -> None:
+    async def _on_end(self, event: PlanEvent, now: datetime, late: bool = False) -> None:
         flow, row, bar = event.flow, event.row, event.bar
+        why = Why(flow, "end", late)
+        taken: dict[str, Why] = {}
         # Looked at just before the end: an own row ending at this moment still counts.
         before = event.moment - timedelta(microseconds=1)
         decisions = decide(self.flows, now, self.env, self.lights_of, self._condition_met)
@@ -474,16 +499,20 @@ class Engine:
                 self._hand_over_snapshot(decision, light, snapshots.get(light))
                 if self._is_manual(decision.flow, light, now):
                     continue
+                over = decision.flow
+                by = taken.setdefault(over.id, Why(over, "end", late, after=flow))
                 adjust = decision.bar.at_start == "adjust"
-                await self._set(light, decision.action, only_if_on=adjust)
+                await self._set(light, decision.action, only_if_on=adjust, why=by)
             elif bar.action == UNCHANGED:
                 continue
             elif bar.at_end == "turn_off":
-                await self._set(light, OFF)
+                await self._set(light, OFF, why=why)
             elif bar.at_end == "restore" and light in snapshots and light.startswith(_SWITCHABLE):
                 snapshot = snapshots[light]
                 on = snapshot["state"] == STATE_ON
-                await self._switch(light, "turn_on" if on else "turn_off", snapshot["data"] if on else {})
+                await self._switch(
+                    light, "turn_on" if on else "turn_off", snapshot["data"] if on else {}, why
+                )
         self._forget_marks(flow, now)
 
     # Restoring
@@ -511,19 +540,43 @@ class Engine:
 
     # Switching
 
-    async def _set(self, entity_id: str, action: Action, only_if_on: bool = False) -> None:
+    async def _set(
+        self, entity_id: str, action: Action, only_if_on: bool = False, why: Why | None = None
+    ) -> None:
         if not entity_id.startswith(_SWITCHABLE):
             return
         if action == OFF:
-            await self._switch(entity_id, "turn_off")
+            await self._switch(entity_id, "turn_off", why=why)
         elif not only_if_on or self.hass.states.is_state(entity_id, STATE_ON):
             look = action.service_data() if entity_id.startswith("light.") else {}
-            await self._switch(entity_id, "turn_on", look)
+            await self._switch(entity_id, "turn_on", look, why)
 
-    async def _activate_scene(self, row: Row) -> None:
+    async def _activate_scene(self, row: Row, why: Why | None = None) -> None:
         self._note_command(self._scene_entities(row))
         for scene in row.scenes:
-            await self._switch(scene, "turn_on")
+            await self._switch(scene, "turn_on", why=why)
+
+    def _context(self, why: Why | None) -> Context:
+        """The first command of a decision fires the event the logbook names as its cause."""
+        if why is None:
+            return self._own_context()
+        if why.context is None:
+            why.context = self._own_context()
+            self.hass.bus.async_fire(
+                EVENT_APPLIED,
+                {
+                    "flow": why.flow.name,
+                    "flow_id": why.flow.id,
+                    "reason": why.reason,
+                    "late": why.late,
+                    "after": why.after.name if why.after else None,
+                },
+                context=why.context,
+            )
+        else:
+            # Still ours, however long the decision takes.
+            self._own_contexts[why.context.id] = dt_util.utcnow()
+        return why.context
 
     def _note_command(self, entities: Iterable[str]) -> None:
         now = dt_util.utcnow()
@@ -541,7 +594,11 @@ class Engine:
         return context
 
     async def _switch(
-        self, entity_id: str, service: str, data: Mapping[str, Any] | None = None
+        self,
+        entity_id: str,
+        service: str,
+        data: Mapping[str, Any] | None = None,
+        why: Why | None = None,
     ) -> None:
         """One broken light must not stop the others."""
         domain = split_entity_id(entity_id)[0]
@@ -552,7 +609,7 @@ class Engine:
                 service,
                 {"entity_id": entity_id, **(data or {})},
                 blocking=True,
-                context=self._own_context(),
+                context=self._context(why),
             )
         except (HomeAssistantError, ValueError) as err:
             _LOGGER.warning("%s.%s failed for %s: %s", domain, service, entity_id, err)
@@ -564,10 +621,11 @@ class Engine:
         flow = replace(flow, enabled=True)
         async with self._lock:
             now = dt_util.utcnow()
+            why = Why(flow, "apply")
             for light, decision in decide([flow], now, self.env, self.lights_of).items():
                 self.store.manual.pop(light, None)
-                await self._set(light, decision.action)
-            await self._start_scenes(flow, now, respect_manual=False)
+                await self._set(light, decision.action, why=why)
+            await self._start_scenes(flow, now, why, respect_manual=False)
             for row in flow.rows:
                 if active_bar(flow, row, now, self.env) is not None:
                     for entity_id in self._scene_entities(row):
