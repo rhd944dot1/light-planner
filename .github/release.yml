@@ -6,20 +6,22 @@ changelog:
       - ci
       - dependencies
   categories:
-    - title: Features
+    - title: ✨ Features
       labels:
+        - Feature
         - feature
-    - title: Enhancements
+    - title: 🚀 Enhancements
       labels:
         - enhancement
-    - title: Bug fixes
+    - title: 🐛 Bug fixes
       labels:
+        - bug fix
         - fix
         - bug
-    - title: Documentation
+    - title: 📝 Documentation
       labels:
         - docs
         - documentation
-    - title: Other changes
+    - title: 🔧 Other changes
       labels:
         - "*"
