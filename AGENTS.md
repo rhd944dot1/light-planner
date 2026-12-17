@@ -13,6 +13,7 @@ There is no quality scale, no `strings.json`, no entity platform, and no separat
 ## Pull Requests
 
 - This repository has no pull request template. Say what changed, why, and how it was tested.
+- Give every pull request one label. The release notes (`.github/release.yml`) group by it: `feature` (something new), `enhancement` (something existing works better), `fix`, `documentation`. `ci` and `dependencies` stay out of the notes; Dependabot sets `dependencies` itself. Set it when opening the pull request: `gh pr create --label feature`, or on the web through the link `https://github.com/rhd944dot1/light-planner/compare/main...<branch>?expand=1&labels=feature`.
 - A dependency bump (GitHub Actions or `requirements_test.txt`) contains only the changes that bump requires. Other work goes in its own pull request. Dependabot opens those bumps; leave its description as it is.
 - Call out a change to stored flow documents, the storage key, or behavior the README already promises (overlap, arrival, manual changes, restart catch-up).
 - Do not bump `version` in `manifest.json` by hand. The Release workflow (`.github/workflows/release.yml`, run by hand with a version) sets it in a commit that only the release tag points to, so `main` keeps the last version set before. The panel URL is cached with `?v=` set from that version and a hash of the panel code.
