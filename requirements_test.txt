@@ -1,4 +1,4 @@
 # The bluetooth extra pins habluetooth to what this Home Assistant expects.
-pytest-homeassistant[bluetooth]==2026.12.2
+pytest-homeassistant[bluetooth]==2026.12.3
 # Open on purpose: CI takes the version Home Assistant pins.
 home-assistant-frontend
