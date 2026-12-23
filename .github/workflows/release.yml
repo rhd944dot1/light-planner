@@ -44,6 +44,10 @@ jobs:
         with:
           python-version: "3.14"
       - run: pip install -r requirements_test.txt
+      # Again with the versions Home Assistant itself pins. Its dependencies leave
+      # some packages open, and a newer one of those can break the tests.
+      - run: |
+          pip install -r requirements_test.txt -c "$(python -c 'import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).with_name("package_constraints.txt"))')"
       - run: python -m pytest tests
       - run: node --check custom_components/light_planner/frontend/light-planner-panel.js
 
