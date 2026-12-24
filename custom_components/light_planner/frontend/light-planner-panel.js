@@ -125,6 +125,9 @@ const I18N = {
     saved: "Saved",
     unsaved: "Unsaved changes",
     discard: "Discard",
+    leave_title: "Discard changes?",
+    leave_body: "Your changes to {name} aren't saved yet.",
+    keep_editing: "Keep editing",
     apply_now: "Apply now",
     applied: "Applied {name}",
     duplicate: "Duplicate",
@@ -331,6 +334,9 @@ const I18N = {
     saved: "Gespeichert",
     unsaved: "Nicht gespeicherte Änderungen",
     discard: "Verwerfen",
+    leave_title: "Änderungen verwerfen?",
+    leave_body: "Deine Änderungen an {name} sind noch nicht gespeichert.",
+    keep_editing: "Weiter bearbeiten",
     apply_now: "Jetzt anwenden",
     applied: "{name} angewendet",
     duplicate: "Duplizieren",
@@ -1214,10 +1220,75 @@ class LightPlannerPanel extends HTMLElement {
   }
 
   // The open flow lives in the URL, so the back button and links work like elsewhere in Home Assistant.
-  _followRoute(force = false) {
-    const id = /^\/flow\/([^/]+)/.exec(this._route?.path ?? "")?.[1] ?? null;
-    const known = id && this._flows.some((flow) => flow.id === id) ? id : null;
-    if (force || known !== this._selected) this._open(known);
+  async _followRoute(force = false) {
+    if (!force) {
+      if (this._leaving || this._routeFlow === this._selected) return;
+      this._leaving = true;
+      const leave = await this._mayLeave();
+      this._leaving = false;
+      if (!leave) {
+        this._navigate(this._selected);
+        return;
+      }
+    }
+    this._open(this._routeFlow);
+  }
+
+  get _routeFlow() {
+    const id = /^\/flow\/([^/]+)/.exec(this._route?.path ?? "")?.[1];
+    return this._flows.some((flow) => flow.id === id) ? id : null;
+  }
+
+  // Unsaved changes don't outlive leaving their flow: they're discarded once confirmed, or the flow stays open.
+  async _mayLeave() {
+    await this._saving;
+    const flow = this._current;
+    if (!flow || !this._isDirty(flow)) return true;
+    this._asking ??= this._confirmDiscard(flow).finally(() => (this._asking = null));
+    if (!(await this._asking)) return false;
+    this._revert(flow.id);
+    return true;
+  }
+
+  _confirmDiscard(flow) {
+    return new Promise((resolve) => {
+      const close = (discard) => {
+        resolve(discard);
+        dialog.open = false;
+      };
+      const dialog = h(
+        "ha-adaptive-dialog",
+        {
+          headerTitle: this._t("leave_title"),
+          width: "small",
+          onclosed: () => {
+            dialog.remove();
+            // Escape or its X.
+            resolve(false);
+          },
+        },
+        h("p", { style: "margin:0" }, this._t("leave_body", { name: flow.name.trim() || this._t("unnamed") })),
+        h(
+          "ha-dialog-footer",
+          { slot: "footer" },
+          haButton(this._t("keep_editing"), { slot: "secondaryAction", appearance: "plain", onclick: () => close(false) }),
+          haButton(this._t("discard"), { slot: "primaryAction", appearance: "accent", variant: "danger", onclick: () => close(true) }),
+        ),
+      );
+      this.shadowRoot.append(dialog);
+      dialog.open = true;
+    });
+  }
+
+  // Back to the saved flow; one that was never saved is gone.
+  _revert(id) {
+    const saved = this._saved[id];
+    this._flows = this._flows.flatMap((flow) => (flow.id !== id ? [flow] : saved ? [JSON.parse(saved)] : []));
+    this._requestPreview();
+  }
+
+  async _back() {
+    if (await this._mayLeave()) this._navigate(null);
   }
 
   _navigate(id) {
@@ -1270,7 +1341,7 @@ class LightPlannerPanel extends HTMLElement {
     this._titleEl = h("h1", {}, flow.name.trim() || this._t("unnamed"));
     fill(
       this._toolbar,
-      iconButton("mdi:arrow-left", this._t("back"), () => this._navigate(null)),
+      iconButton("mdi:arrow-left", this._t("back"), () => this._back()),
       this._titleEl,
       iconButton("mdi:help-circle-outline", this._t("help"), () => this._showHelp()),
       iconButton("mdi:play", this._t("apply_now"), () => this._applyNow()),
@@ -1308,16 +1379,18 @@ class LightPlannerPanel extends HTMLElement {
   }
 
   // The copy stays unsaved until you've changed what should differ, usually the days.
-  _duplicate() {
+  async _duplicate() {
     const source = this._current;
     const flow = clone(source);
+    const at = this._flows.indexOf(source) + 1;
+    if (!(await this._mayLeave())) return;
     flow.id = randomId();
     flow.name = this._t("copy_name", { name: source.name });
     for (const row of flow.rows) {
       row.id = randomId();
       for (const bar of row.bars) bar.id = randomId();
     }
-    this._flows.splice(this._flows.indexOf(source) + 1, 0, flow);
+    this._flows.splice(at, 0, flow);
     this._navigate(flow.id);
     this._toast(this._t("duplicated"));
     this._requestPreview();
@@ -1401,7 +1474,12 @@ class LightPlannerPanel extends HTMLElement {
     target.hidden = !translated;
   }
 
-  async _save() {
+  _save() {
+    this._saving = this._saveCurrent();
+    return this._saving;
+  }
+
+  async _saveCurrent() {
     const flow = this._current;
     // The flow object stays: the open fields hold on to its rows and windows, and it may change while saving.
     const sent = JSON.stringify(flow);
@@ -1450,11 +1528,9 @@ class LightPlannerPanel extends HTMLElement {
 
   _discard() {
     const flow = this._current;
-    const saved = this._saved[flow.id];
-    if (!saved) return;
-    this._flows[this._flows.indexOf(flow)] = JSON.parse(saved);
+    if (!this._saved[flow.id]) return;
+    this._revert(flow.id);
     this._open(flow.id);
-    this._requestPreview();
   }
 
   async _clearManual(entityId) {
