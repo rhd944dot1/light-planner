@@ -1403,10 +1403,10 @@ class LightPlannerPanel extends HTMLElement {
 
   async _save() {
     const flow = this._current;
-    const result = await this._call({ type: "light_planner/save", flow }).catch(() => null);
-    if (!result) return;
-    Object.assign(flow, result.flow);
-    this._saved[flow.id] = JSON.stringify(flow);
+    // The flow object stays: the open fields hold on to its rows and windows, and it may change while saving.
+    const sent = JSON.stringify(flow);
+    if (!(await this._call({ type: "light_planner/save", flow }).catch(() => null))) return;
+    this._saved[flow.id] = sent;
     this._toast(this._t("saved"));
     this._refreshEditor();
     this._requestPreview();
