@@ -70,7 +70,11 @@ jobs:
         run: |
           if [[ "$VERSION" == *b* ]]; then
             # A beta lists what changed since the previous version, beta or not.
-            gh release create "v$VERSION" --title "v$VERSION" --generate-notes --prerelease
+            # GitHub can't find that one itself, its tag is not on main.
+            # The suffix sorts 0.9.0b0 before 0.9.0.
+            previous=$(git -c versionsort.suffix=b tag --list 'v*' --sort=-v:refname | grep -vx "v$VERSION" | head -1)
+            gh release create "v$VERSION" --title "v$VERSION" --generate-notes --prerelease \
+              ${previous:+--notes-start-tag "$previous"}
           else
             # A stable release lists everything since the previous stable one.
             previous=$(git tag --list 'v*' --sort=-v:refname | grep -v b | grep -vx "v$VERSION" | head -1)
