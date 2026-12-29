@@ -4,6 +4,8 @@ name: Release
 # The version is set in manifest.json in a commit that only the tag points to,
 # so main needs no pull request for it. A version with b is a pre-release,
 # which HACS offers only with "Show beta versions" turned on.
+# HACS installs light_planner.zip from the release (see hacs.json), and GitHub
+# counts its downloads.
 on:
   workflow_dispatch:
     inputs:
@@ -51,7 +53,7 @@ jobs:
       - run: python -m pytest tests
       - run: node --check custom_components/light_planner/frontend/light-planner-panel.js
 
-      - name: Tag the version
+      - name: Set the version
         run: |
           python - <<'PY'
           import json, os, pathlib, re
@@ -63,6 +65,23 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -am "Release $VERSION" --allow-empty
+
+      # Before the tag is pushed, so a broken zip leaves no tag behind.
+      # HACS unpacks it into custom_components/light_planner, so the files
+      # are at the top of the zip, without a folder around them.
+      - name: Build the zip for HACS
+        run: |
+          git archive --format=zip -o "$RUNNER_TEMP/light_planner.zip" "HEAD:custom_components/light_planner"
+          python - <<'PY'
+          import json, os, zipfile
+          with zipfile.ZipFile(os.environ["RUNNER_TEMP"] + "/light_planner.zip") as archive:
+              assert archive.testzip() is None
+              assert json.loads(archive.read("manifest.json"))["version"] == os.environ["VERSION"]
+              assert {"__init__.py", "frontend/light-planner-panel.js"} <= set(archive.namelist())
+          PY
+
+      - name: Tag the version
+        run: |
           git tag "v$VERSION"
           git push origin "v$VERSION"
 
@@ -73,11 +92,11 @@ jobs:
             # GitHub can't find that one itself, its tag is not on main.
             # The suffix sorts 0.9.0b0 before 0.9.0.
             previous=$(git -c versionsort.suffix=b tag --list 'v*' --sort=-v:refname | grep -vx "v$VERSION" | head -1)
-            gh release create "v$VERSION" --title "v$VERSION" --generate-notes --prerelease \
+            gh release create "v$VERSION" "$RUNNER_TEMP/light_planner.zip" --title "v$VERSION" --generate-notes --prerelease \
               ${previous:+--notes-start-tag "$previous"}
           else
             # A stable release lists everything since the previous stable one.
             previous=$(git tag --list 'v*' --sort=-v:refname | grep -v b | grep -vx "v$VERSION" | head -1)
-            gh release create "v$VERSION" --title "v$VERSION" --generate-notes --latest \
+            gh release create "v$VERSION" "$RUNNER_TEMP/light_planner.zip" --title "v$VERSION" --generate-notes --latest \
               ${previous:+--notes-start-tag "$previous"}
           fi
