@@ -29,13 +29,14 @@ from homeassistant.core import (
     split_entity_id,
 )
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.sun import get_astral_event_date, get_astral_observer
 from homeassistant.helpers.target import TargetSelection, async_extract_referenced_entity_ids
 from homeassistant.util import dt as dt_util
 
-from .const import EVENT_APPLIED
+from .const import EVENT_APPLIED, SIGNAL_FLOWS
 from .schedule import (
     OFF,
     UNCHANGED,
@@ -248,6 +249,8 @@ class Engine:
         async with self._lock:
             for index, existing in enumerate(self.store.flows):
                 if existing["id"] == raw["id"]:
+                    if raw["enabled"] and not existing["enabled"]:
+                        self._drop_old_snapshots(Flow.from_dict(raw))
                     self.store.flows[index] = raw
                     break
             else:
@@ -264,12 +267,53 @@ class Engine:
             self.store.snapshots.pop(flow_id, None)
             self._changed()
 
+    @callback
+    def set_enabled(self, flow_id: str, enabled: bool) -> None:
+        """Without the lock: a scene or script run by a flow may switch flows, and would wait forever."""
+        flow = next((flow for flow in self.flows if flow.id == flow_id), None)
+        if flow is None or flow.enabled == enabled:
+            return
+        if enabled:
+            self._drop_old_snapshots(flow)
+        self.store.flows = [
+            {**raw, "enabled": enabled} if raw["id"] == flow_id else raw for raw in self.store.flows
+        ]
+        self._changed()
+
+    def _drop_old_snapshots(self, flow: Flow) -> None:
+        """Turned off while running, a flow never got to restore; by now those states are outdated."""
+        now = dt_util.utcnow()
+        running = {found[0].id for row in flow.rows if (found := active_bar(flow, row, now, self.env))}
+        saved = self.store.snapshots.get(flow.id, {})
+        for bar_id, lights in list(saved.items()):
+            # A running bar's own are at most a day old, or they're from an earlier run.
+            fresh = {
+                light: snapshot
+                for light, snapshot in lights.items()
+                if now - dt_util.parse_datetime(snapshot["at"], raise_on_error=True) < timedelta(days=1)
+            }
+            if bar_id in running and fresh:
+                saved[bar_id] = fresh
+            else:
+                del saved[bar_id]
+
     def _changed(self) -> None:
+        now = dt_util.utcnow()
+        # An automation switching a flow at 18:00 must not swallow what else starts at 18:00.
+        due = events_between(self.flows, self._last, now, self.env) if self._running else []
         self.store.save()
         self._rebuild()
         if self._running:
-            self._handled_until(dt_util.utcnow())
+            self._handled_until(now)
             self._plan()
+        if due:
+            self.hass.async_create_task(self._run_due(due, now))
+        async_dispatcher_send(self.hass, SIGNAL_FLOWS)
+
+    async def _run_due(self, events: list[PlanEvent], now: datetime) -> None:
+        async with self._lock:
+            if self._running:
+                await self._handle(events, now)
 
     # Targets
 
@@ -450,8 +494,10 @@ class Engine:
         self._cancel_timer = None
         async with self._lock:
             now = dt_util.utcnow()
-            await self._handle(events_between(self.flows, self._last, now, self.env), now)
+            events = events_between(self.flows, self._last, now, self.env)
+            # First, or a flow switched in the meantime would take up the same events again.
             self._handled_until(now)
+            await self._handle(events, now)
             self._plan()
 
     async def _handle(self, events: list[PlanEvent], now: datetime, late: bool = False) -> None:
@@ -464,6 +510,9 @@ class Engine:
     async def _on_start(
         self, flow: Flow, row: Row, bar: Bar, now: datetime, late: bool = False
     ) -> None:
+        # It may have been turned off or deleted since this start came due.
+        if not any(known.id == flow.id and known.enabled for known in self.flows):
+            return
         if not self._condition_met(flow):
             return
         why = Why(flow, "start", late)

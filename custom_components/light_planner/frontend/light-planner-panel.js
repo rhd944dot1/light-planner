@@ -935,6 +935,39 @@ class LightPlannerPanel extends HTMLElement {
 
   set panel(_panel) {}
 
+  // Home Assistant takes the page out after a while in a hidden tab, and puts it back later.
+  connectedCallback() {
+    if (this._loaded) this._subscribe();
+  }
+
+  disconnectedCallback() {
+    this._subscription?.then((stop) => stop?.());
+    this._subscription = null;
+  }
+
+  _subscribe() {
+    if (!this.isConnected) return;
+    this._subscription ??= this._hass.connection
+      .subscribeMessage(({ enabled }) => this._enabledChanged(enabled), { type: "light_planner/subscribe" })
+      .catch(() => null);
+  }
+
+  // A flow's switch works outside this page, and saving other changes here must not undo it.
+  _enabledChanged(enabled) {
+    let changed = false;
+    for (const flow of this._flows) {
+      if (!this._saved[flow.id] || !(flow.id in enabled)) continue;
+      const saved = JSON.parse(this._saved[flow.id]);
+      if (saved.enabled === enabled[flow.id]) continue;
+      saved.enabled = flow.enabled = enabled[flow.id];
+      this._saved[flow.id] = JSON.stringify(saved);
+      changed = true;
+    }
+    if (!changed) return;
+    this._refreshEditor();
+    this._requestPreview();
+  }
+
   // Texts
 
   get _language() {
@@ -1202,6 +1235,7 @@ class LightPlannerPanel extends HTMLElement {
       this._showPageError(err.message);
     }
     this._loaded = true;
+    this._subscribe();
     this._followRoute(true);
     this._requestPreview();
   }

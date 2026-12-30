@@ -9,9 +9,10 @@ from typing import Any
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar, label_registry as lr
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 import voluptuous as vol
 
-from .const import DOMAIN
+from .const import DOMAIN, SIGNAL_FLOWS
 from .engine import Engine
 from .schedule import FLOW_SCHEMA, Flow, flow_incomplete_reason
 
@@ -21,6 +22,7 @@ def async_setup(hass: HomeAssistant) -> None:
     for command in (
         ws_options,
         ws_list,
+        ws_subscribe,
         ws_save,
         ws_delete,
         ws_preview,
@@ -66,6 +68,22 @@ def ws_options(hass: HomeAssistant, connection: Any, msg: dict[str, Any]) -> Non
 @callback
 def ws_list(hass: HomeAssistant, connection: Any, msg: dict[str, Any]) -> None:
     connection.send_result(msg["id"], {"flows": _engine(hass).store.flows})
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/subscribe"})
+@websocket_api.require_admin
+@callback
+def ws_subscribe(hass: HomeAssistant, connection: Any, msg: dict[str, Any]) -> None:
+    """Which flows are on, now and after every change: their switches work outside the panel."""
+
+    @callback
+    def send() -> None:
+        enabled = {flow["id"]: flow["enabled"] for flow in _engine(hass).store.flows}
+        connection.send_message(websocket_api.event_message(msg["id"], {"enabled": enabled}))
+
+    connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, SIGNAL_FLOWS, send)
+    connection.send_result(msg["id"])
+    send()
 
 
 def _parse(connection: Any, msg_id: int, raw: dict[str, Any]) -> dict[str, Any] | None:
