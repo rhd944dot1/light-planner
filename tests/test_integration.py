@@ -1,11 +1,12 @@
 """Full flow in the real HA test core, driven through the panel's WebSocket API."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from custom_components.light_planner.const import DOMAIN, EVENT_APPLIED, PANEL_PATH
 from custom_components.light_planner.engine import HaSun
 from custom_components.light_planner.logbook import describe
+from custom_components.light_planner.schedule import Row
 from homeassistant.components import frontend
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
@@ -18,6 +19,7 @@ from homeassistant.helpers import (
     floor_registry as fr,
     label_registry as lr,
 )
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 import pytest
 from pytest_homeassistant.common import (
@@ -1404,3 +1406,177 @@ def test_logbook_text() -> None:
     assert describe(end, "fr") == "Abend ended"
     handover = {**end, "flow": "Lang", "after": "Kurz", "late": True}
     assert describe(handover, "de") == "Kurz endet, Lang übernimmt (nach Neustart nachgeholt)"
+
+
+# Flow switches
+
+GARDEN = "switch.light_planner_garden"
+
+
+async def turn(hass, service: str, entity_id: str = GARDEN) -> None:
+    await hass.services.async_call("switch", service, {"entity_id": entity_id}, blocking=True)
+    await hass.async_block_till_done()
+
+
+async def test_flow_switch_comes_and_goes_with_its_flow(hass, client) -> None:
+    await save(client, flow("g", name="Garden"), flow("off", name="Off", enabled=False))
+    await hass.async_block_till_done()
+    assert hass.states.get(GARDEN).state == "on"
+    assert hass.states.get("switch.light_planner_off").state == "off"
+
+    await save(client, flow("g", name="Yard", enabled=False))
+    await hass.async_block_till_done()
+    state = hass.states.get(GARDEN)
+    assert (state.state, state.name) == ("off", "Light Planner Yard")
+
+    await client.send_json_auto_id({"type": f"{DOMAIN}/delete", "flow_id": "g"})
+    assert (await client.receive_json())["success"]
+    await hass.async_block_till_done()
+    assert hass.states.get(GARDEN) is None
+    assert er.async_get(hass).async_get(GARDEN) is None
+
+
+async def test_flow_switch_turns_the_flow_off_and_on(hass, client, freezer, on) -> None:
+    await save(client, flow("g", name="Garden"))
+    await hass.async_block_till_done()
+    await turn(hass, "turn_off")
+    assert hass.states.get(GARDEN).state == "off"
+    await to(hass, freezer, local(18))
+    assert not on
+
+    await turn(hass, "turn_on")
+    assert not on
+    await to(hass, freezer, local(18) + timedelta(days=1))
+    assert calls(on) == {"light.a": WARM}
+
+
+async def test_flow_switch_survives_a_reload(hass, client) -> None:
+    await save(client, flow("g", name="Garden"))
+    await hass.async_block_till_done()
+    er.async_get(hass).async_update_entity(GARDEN, new_entity_id="switch.mine")
+    await hass.async_block_till_done()
+    await turn(hass, "turn_off", "switch.mine")
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("switch.mine").state == "off"
+    assert hass.states.get(GARDEN) is None
+
+
+async def test_switching_a_flow_keeps_what_starts_at_the_same_moment(
+    hass, client, freezer, on
+) -> None:
+    await save(client, flow("g", name="Garden", at="20:00"), flow("other"))
+    await hass.async_block_till_done()
+    # The automation is a moment ahead of our own timer.
+    freezer.move_to(local(18))
+    await turn(hass, "turn_off")
+    assert calls(on) == {"light.a": WARM}
+    await to(hass, freezer, local(18, 1))
+    assert len(on) == 1
+
+
+@pytest.mark.parametrize("via", ["row", "scene"])
+async def test_a_flow_can_switch_a_flow(hass, client, freezer, via) -> None:
+    """The flow waits for the switch, so the switch must not wait for the flow."""
+    await save(client, flow("g", name="Garden", at="20:00"))
+    await hass.async_block_till_done()
+    target = {"type": "light", "id": GARDEN}
+    if via == "scene":
+        scene = {"name": "Away", "entities": {GARDEN: "off"}}
+        assert await async_setup_component(hass, "scene", {"scene": scene})
+        await hass.async_block_till_done()
+        target = {"type": "scene", "id": "scene.away"}
+    await save(client, flow("s", targets=[target], look={"mode": "off"}))
+    await to(hass, freezer, local(18))
+    assert hass.states.get(GARDEN).state == "off"
+
+
+async def test_device_and_area_leave_flow_switches_alone(hass, client) -> None:
+    await save(client, flow("g", name="Garden"))
+    await hass.async_block_till_done()
+    device_id = er.async_get(hass).async_get(GARDEN).device_id
+    row = {"id": "r", "target": {"device_id": [device_id]}, "bars": []}
+    assert hass.data[DOMAIN].lights_of(Row.from_dict(row)) == []
+
+
+async def test_turning_on_later_does_not_restore_an_old_state(
+    hass, client, freezer, on, off
+) -> None:
+    hass.states.async_set("light.a", "off")
+    await save(client, flow("g", name="Garden", at_end="restore"))
+    await hass.async_block_till_done()
+    await to(hass, freezer, local(18))
+    await turn(hass, "turn_off")
+    hass.states.async_set("light.a", "on", {"brightness": 200})
+    await to(hass, freezer, local(23, 30))
+    assert not off
+    await turn(hass, "turn_on")
+    await to(hass, freezer, local(18) + timedelta(days=1))
+    await to(hass, freezer, local(23) + timedelta(days=1))
+    assert not off
+    assert calls(on)["light.a"]["brightness"] == 200
+
+
+async def test_turned_off_at_its_start_a_flow_starts_no_scene(hass, client, freezer) -> None:
+    scenes = async_mock_service(hass, "scene", "turn_on")
+    hass.states.async_set("scene.party", "unknown")
+    await save(client, flow("g", name="Garden", targets=[{"type": "scene", "id": "scene.party"}]))
+    await hass.async_block_till_done()
+    freezer.move_to(local(18))
+    await turn(hass, "turn_off")
+    assert not scenes
+
+
+async def test_enabling_in_the_panel_does_not_restore_an_old_state(
+    hass, client, freezer, on, off
+) -> None:
+    hass.states.async_set("light.a", "off")
+    item = flow("g", name="Garden", at_end="restore")
+    await save(client, item)
+    await to(hass, freezer, local(18))
+    await save(client, {**item, "enabled": False})
+    hass.states.async_set("light.a", "on", {"brightness": 200})
+    await to(hass, freezer, local(23, 30))
+    await save(client, item)
+    await to(hass, freezer, local(18) + timedelta(days=1))
+    await to(hass, freezer, local(23))
+    assert not off
+
+
+async def test_turning_on_in_a_later_run_does_not_restore_an_old_state(
+    hass, client, freezer, on, off
+) -> None:
+    hass.states.async_set("light.a", "off")
+    await save(client, flow("g", name="Garden", at_end="restore"))
+    await hass.async_block_till_done()
+    await to(hass, freezer, local(18))
+    await turn(hass, "turn_off")
+    hass.states.async_set("light.a", "on", {"brightness": 200})
+    await to(hass, freezer, local(20) + timedelta(days=14))
+    await turn(hass, "turn_on")
+    await to(hass, freezer, local(23))
+    assert not off
+
+
+async def test_turning_off_and_on_while_running_still_restores(
+    hass, client, freezer, on, off
+) -> None:
+    hass.states.async_set("light.a", "off")
+    await save(client, flow("g", name="Garden", at_end="restore"))
+    await hass.async_block_till_done()
+    await to(hass, freezer, local(18))
+    await turn(hass, "turn_off")
+    await turn(hass, "turn_on")
+    await to(hass, freezer, local(23))
+    assert calls(off) == {"light.a": {}}
+
+
+async def test_subscription_tells_which_flows_are_on(hass, client) -> None:
+    await save(client, flow("g", name="Garden"))
+    await hass.async_block_till_done()
+    await client.send_json_auto_id({"type": f"{DOMAIN}/subscribe"})
+    assert (await client.receive_json())["success"]
+    assert (await client.receive_json())["event"] == {"enabled": {"g": True}}
+    await turn(hass, "turn_off")
+    assert (await client.receive_json())["event"] == {"enabled": {"g": False}}

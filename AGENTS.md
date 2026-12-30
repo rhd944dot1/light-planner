@@ -4,7 +4,7 @@ Light Planner is a Home Assistant custom integration in `custom_components/light
 
 The minimum Home Assistant version is 2026.10 (`hacs.json`). Tests and CI use Python 3.14. Flows already stored by older versions must keep loading.
 
-There is no quality scale, no `strings.json`, no entity platform, and no separate library on PyPI. Do not add `quality_scale.yaml`, a scaffold, or a build step.
+There is no quality scale, no `strings.json`, and no separate library on PyPI. Do not add `quality_scale.yaml`, a scaffold, or a build step.
 
 ## Git Commit Guidelines
 
@@ -43,6 +43,7 @@ CI on Python 3.14 installs `requirements_test.txt` and runs those same pytest an
 | `schedule.py` | Flow logic and `FLOW_SCHEMA`. No Home Assistant imports. |
 | `engine.py` | Timers, presence, targets, and light and scene calls. |
 | `logbook.py` | Describes the `light_planner_applied` event, so the logbook names Light Planner as the cause of what it switches. |
+| `switch.py` | One switch per flow for its `enabled` field. The only entity platform. |
 | `store.py` | `Store` at `light_planner.flows`, version 1. |
 | `websocket_api.py` | Admin WebSocket commands the panel calls. |
 | `config_flow.py` | Empty form. One config entry. No options flow. |
@@ -52,7 +53,7 @@ CI on Python 3.14 installs `requirements_test.txt` and runs those same pytest an
 
 - Scheduling rules belong in `schedule.py`, with a test in `tests/test_schedule.py` that does not need Home Assistant. Applying a decision to lights, sun, or presence belongs in `engine.py`, with a test in `tests/test_integration.py`.
 - Keep `schedule.py` inside this repository. Do not import `homeassistant` from it.
-- Do not add an entity, a `scan_interval`, an options flow, or a name field on the config flow. The flow takes no user input. `single_config_entry` is already set.
+- Do not add an entity besides the flow switches, a `scan_interval`, an options flow, or a name field on the config flow. The flow takes no user input. `single_config_entry` is already set.
 
 ## Storage
 
@@ -64,9 +65,11 @@ CI on Python 3.14 installs `requirements_test.txt` and runs those same pytest an
 
 ## WebSocket and lifecycle
 
-- Commands are `light_planner/options`, `list`, `save`, `delete`, `preview`, `apply_now`, and `clear_manual`. A new command uses the `light_planner/` prefix, `@websocket_api.require_admin`, and the same registration in `async_setup`.
-- Static paths and WebSocket commands are registered once and cannot be removed. Unload removes the panel, stops the engine, and flushes the store. Do not unregister commands on unload.
+- Commands are `light_planner/options`, `list`, `subscribe`, `save`, `delete`, `preview`, `apply_now`, and `clear_manual`. A new command uses the `light_planner/` prefix, `@websocket_api.require_admin`, and the same registration in `async_setup`.
+- Static paths and WebSocket commands are registered once and cannot be removed. Unload removes the switches and the panel, stops the engine, and flushes the store. Do not unregister commands on unload.
 - The panel is registered with `require_admin=True`. The custom element name is `light-planner-panel` (`const.py` and `customElements.define`).
+- `Engine.set_enabled` must not wait for the engine's lock. The engine holds it during blocking calls, and a scene or script it runs may switch a flow.
+- Every change to the stored flows sends `SIGNAL_FLOWS`. The switches and `subscribe` follow it, so an open panel never saves an outdated `enabled`.
 - Save and apply validate with `FLOW_SCHEMA` and `flow_incomplete_reason`. Preview drops a draft that does not parse. Do not add a second validator.
 
 ## Panel

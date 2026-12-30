@@ -31,6 +31,7 @@ Say your evening lights start at sunset, two more lamps join at 17:30, one goes 
 - **Weekdays** and **conditions**, shown like the conditions of an automation: anyone, everyone, or nobody home, or a specific person.
 - **Arriving home** applies whatever is scheduled at that moment, even if you missed the start.
 - **Manual changes**: an optional condition per flow leaves lights alone that someone or something else changed.
+- **A switch per flow**: turn a flow on and off from a dashboard or your own automations, for example the garden lights while you're on vacation.
 - **One overview for the day**: every flow on a shared timeline, a schedule listing what happens at what time, and the state of every light at the moment under the red line. Scroll the day to move through it, or play it to watch the whole day go by.
 - **Plain-language summary** of what each flow does.
 - **English and German**, following your Home Assistant language.
@@ -86,6 +87,7 @@ Home Assistant can't reliably tell a person from an automation or a wall switch,
 
 - After a restart, Light Planner catches up on starts and ends it missed while Home Assistant was off. A time window that began and ended during that time is skipped. A light that isn't available yet right after the restart misses the catch-up.
 - In the logbook, what Light Planner switches shows *by Light Planner*, like an automation's changes. A separate entry names the flow and why, for example "Evening ended" or "Short ended, Long takes over", in the language set for Home Assistant (English or German).
+- Every flow has a switch, such as `switch.light_planner_garden`, listed under the Light Planner device. It does the same as *Enabled* in the flow and changes no light by itself: turned off while a time window runs, the lights stay as they are and the end action is skipped; turned on, the flow continues with its next start, end or arrival. The switch isn't added to dashboards or exposed to voice assistants on its own, and turning off a whole area leaves it alone.
 - *Apply now* applies what the flow schedules for this moment. If no time window is running, nothing happens.
 - Leaving home doesn't end a flow. Use a bar's end action or a *Nobody is home* flow.
 - Sun moments come from the home location set in Home Assistant. The timeline shows them for the day chosen in the overview.

@@ -8,6 +8,7 @@ from pathlib import Path
 from homeassistant.components import frontend, panel_custom
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.loader import async_get_integration
 
@@ -18,6 +19,7 @@ from .store import PlannerStore
 
 _REGISTERED = f"{DOMAIN}_registered"
 _FRONTEND = Path(__file__).parent / "frontend"
+_PLATFORMS = [Platform.SWITCH]
 
 
 def _fingerprint() -> str:
@@ -53,11 +55,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     engine = Engine(hass, store)
     hass.data[DOMAIN] = engine
     await _async_register_panel(hass)
+    await hass.config_entries.async_forward_entry_setups(entry, _PLATFORMS)
     engine.async_start()
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    if not await hass.config_entries.async_unload_platforms(entry, _PLATFORMS):
+        return False
     engine: Engine = hass.data.pop(DOMAIN)
     engine.async_stop()
     await engine.store.async_flush()
